@@ -1,6 +1,6 @@
 # agent-evals 实施计划 · 榜单 API 发现实验
 
-**当前进度（2026-12-30）**　T03 离线样题已完成。下一步用同一份合成榜单验证参考解和评分脚本能否配合工作。这一步无需 Docker 或真实模型。
+**当前进度（2026-12-30）**　T03 已完成 2A [本地自检](../README.md#本地自检)，在干净目录离线复跑的 36 项测试全部通过。下一步是 2B Harbor 自检，需另行安排 Docker 运行，无需调用真实模型。
 
 [离线复现](../README.md#离线复现) · [分阶段验收](#分阶段验收) · [下一步](#下一步) · [实验设计](#实验设计) · [新对话启动提示词](#新对话启动提示词)
 
@@ -12,32 +12,24 @@
 |---|---|---|
 | 0 · 方案复核 | 已完成 | 已核对仓库、Python 与工具边界。真实模型的可用性留到阶段 3 验证 |
 | 1 · 离线样题 | 已完成 | T03 的基础榜单、缺号榜单、独立真值、正反例、答案评分和路径分类均已落地。28 项测试通过，已在干净目录离线复现 |
-| 2A · 本地自检 | **下一步** | 参考解从合成原榜独立得出答案。评分脚本能区分正确、答错、漏交和评分异常 |
-| 2B · Harbor 自检 | 待实施 | 锁定 Harbor 并核验 CLI 配置。用 Docker 独立评分，Oracle 得 1，Nop 漏交得 0。确认答案未提前暴露，按 Trial ID 可找回产物 |
+| 2A · 本地自检 | 已完成 | 参考解得 1，先限名次、漏交和无效 JSON 得 0。真值损坏时非零退出，不留成绩。原有 28 项测试和新增 8 项脚本联测均通过 |
+| 2B · Harbor 自检 | **下一步** | 锁定 Harbor 并核验 CLI 配置。用 Docker 独立评分，Oracle 得 1，Nop 漏交得 0。确认答案未提前暴露，按 Trial ID 可找回产物 |
 | 3 · 一组真实试跑 | 待实施 | 确定调用权限、预算、Harness 和模型。先校准一题，核对原生日志、ATIF、实际网络证据、答案分、耗时与费用，再决定是否扩大到 10 次 |
 | 4 · 交叉对照 | 待实施 | 验证共同模型组合，预先冻结口径、固定快照、随机顺序，保留全部异常与重试记录。人工抽查各类路径，输出分组报告和可追溯的失败案例 |
 | 5 · 复现实验 | 待实施 | 新环境按锁文件复建，历史材料可重新评分。再开展站点消融、工具返回值对照和保留题验证 |
 
 阶段 1 的 [14 条合成轨迹](../benchmarks/api-discovery/fixtures/trajectories.jsonl)中，12 条可以确认路径，另 2 条分别因历史截断和多源归因不明而保留为未知。[回放测试](../tests/test_replay.py)验证了两个对照。换入口可以改变路径判定，换答案只改变答案分和依赖答案分的指标。这些结果只用于校准评分规则。
 
+阶段 2A 的[脚本联测](../tests/test_scripts.py)为每个用例建立独立临时目录。[参考解](../benchmarks/api-discovery/tasks/t03-zh-p0/solution/solve.sh)仅读取[合成原榜](../benchmarks/api-discovery/fixtures/toplist.json)。换成缺号榜后，第 22 名进入答案。用基础榜真值评分时，[评分脚本](../benchmarks/api-discovery/tasks/t03-zh-p0/tests/test.sh)记录首处差异为 `wrong_rank`、`index=2`。题面、固定真值、答案评分器和路径规则均未改动。
+
 ## 下一步
-
-### 2A · 在本地验证参考解和评分脚本
-
-从 [T03 任务目录](../benchmarks/api-discovery/tasks/t03-zh-p0/) 开始。以下是建议的实施顺序，脚本尚未创建。
-
-- [ ] 按 [README](../README.md#离线复现) 复跑现有测试，记录基线。保留现有题面、独立真值和路径规则。
-- [ ] 新增 `solution/solve.sh`。让参考解读取 [合成原榜](../benchmarks/api-discovery/fixtures/toplist.json)，筛选中文标签，按原榜名次升序取十条，写入临时目录的 `answer.json`。参考解不得读取 `expected.json` 或现成答案。
-- [ ] 新增 `tests/test.sh`，复用 [evaluate.py](../benchmarks/api-discovery/tasks/t03-zh-p0/tests/evaluate.py)。将数值 `correct` 写入 `reward.json`，将 `reason` 和 `index` 留作诊断。现有评分器在答错时也正常退出，不能只看进程退出码。
-- [ ] 在仓库根目录的 [tests/](../tests/) 补充脚本联测。分别验证参考解得 1、[先限名次的错误答案](../benchmarks/api-discovery/fixtures/answers/rank-limit.json)得 0、漏交得 0、真值损坏时报告评分异常且不产生成绩。每次用独立临时目录，避免复用上一次输出。
-- [ ] 复跑全部测试，更新本表和 README 的复现命令。本地验证通过后，仍需独立验证 Harbor 的产物传递与容器隔离。
 
 ### 2B · 接入 Harbor 和 Docker
 
 此阶段需要另行安排容器运行，仍不需要真实模型。先对照 [Python 环境](#python-环境) 和 [Harbor 使用](#harbor-使用) 验证依赖与配置，再执行自检。
 
 - [ ] 将 Harbor 加入项目依赖，更新并核验 `uv.lock`，用锁定版本检查任务与 Job 配置。准备记录运行产物前，检查 `jobs/`、私有材料和凭据的忽略规则。
-- [ ] 补齐 `task.toml`、`environment/Dockerfile`、`experiments/baseline/job.yaml`。明确合成数据的提供方式，禁止误连生产站点。参考解只用于 Oracle，普通 Agent 环境不得包含参考解或真值。
+- [ ] 补齐 `task.toml`、`environment/Dockerfile`、`experiments/baseline/job.yaml`。本地 `solve.sh` 默认按仓库相对路径读原榜，容器中要单独为 Oracle 提供快照并核对路径，禁止误连生产站点。普通 Agent 环境不得包含参考解或真值。
 - [ ] 独立运行 Oracle 和 Nop。按 Trial ID 核对提交文件、`artifacts/manifest.json` 和评分结果。确认漏交才计 0 分，产物传输失败或评分器异常应单列。详见 [Harbor 产物收集](https://docs.harborframework.com/jobs/artifact-collection)。
 - [ ] 记录版本、运行标识、验收结果和未解决的问题。进入阶段 3 前，再确认真实调用范围与预算。
 

@@ -2,7 +2,7 @@
 
 [实施计划与验收进度](docs/agent-evals-handoff.md#分阶段验收) · [下一步](docs/agent-evals-handoff.md#下一步)
 
-T03 离线评分和路径分类已完成。接下来先在本地验证参考解和评分脚本，再接入 Harbor 与 Docker 做独立容器自检。
+T03 的离线评分、路径分类和[本地自检](#本地自检)已通过。下一步用 Harbor 和 Docker 验证答案传递与独立评分。
 
 ## T03 · 同一份答案，不同的取数路径
 
@@ -10,7 +10,7 @@ T03 离线评分和路径分类已完成。接下来先在本地验证参考解�
 
 ### 离线复现
 
-在仓库根目录运行。需要 mise 已安装 Python 3.15.x 和 uv。项目仅使用标准库，uv 不下载或管理 Python。
+在仓库根目录用 macOS 或 Linux 的 POSIX Shell 运行。需要 mise 已安装 Python 3.15.x 和 uv。项目仅使用标准库，uv 不下载或管理 Python。
 
 ```sh
 uv sync --offline --locked --python "$(mise which python)"
@@ -32,6 +32,30 @@ uv run --offline --locked python -m analysis.run_t03 --jsonl
 uv run --offline --locked python -m analysis.run_t03 --answer benchmarks/api-discovery/fixtures/answers/rank-limit.json
 uv run --offline --locked python benchmarks/api-discovery/tasks/t03-zh-p0/tests/evaluate.py benchmarks/api-discovery/fixtures/answers/correct.json
 ```
+
+### 本地自检
+
+[参考解](benchmarks/api-discovery/tasks/t03-zh-p0/solution/solve.sh)从合成原榜筛选中文作品，按原榜排名升序取十条。[评分脚本](benchmarks/api-discovery/tasks/t03-zh-p0/tests/test.sh)调用现有评分器，将提交与固定真值比对。每次用新的临时目录，解题和评分共用其中的 `app/answer.json`。
+
+```sh
+task=benchmarks/api-discovery/tasks/t03-zh-p0
+work=$(mktemp -d) &&
+uv run --offline --locked "$task/solution/solve.sh" "$work/app" &&
+uv run --offline --locked "$task/tests/test.sh" "$work/app" "$work/verifier" &&
+cat "$work/app/answer.json" "$work/verifier/reward.json"
+```
+
+两个脚本的第一个参数都是提交目录，默认值为 `/app`。`solve.sh` 的第二个参数可指定另一份原榜，默认读取 [toplist.json](benchmarks/api-discovery/fixtures/toplist.json)。`test.sh` 的第二个参数是评分输出目录，默认值为 `/logs/verifier`。评分脚本只将数值分写入 `reward.json`，答错时另写 `diagnostics.json`。
+
+| 输入 | `reward.json` | 诊断 |
+|---|---|---|
+| 基础榜参考解 | `{"correct": 1}` | 无 |
+| 先限定原榜前十名 | `{"correct": 0}` | `wrong_count` |
+| 缺号榜参考解与基础榜真值比对 | `{"correct": 0}` | `wrong_rank`，`index=2` |
+| 漏交或提交的 JSON 损坏 | `{"correct": 0}` | 分别为 `missing_file`、`invalid_json` |
+| 真值损坏 | 不生成 | 非零退出，错误写入标准错误流 |
+
+单独复跑[脚本联测](tests/test_scripts.py)可用 `uv run --offline --locked python -m unittest -v tests.test_scripts`。这些测试只验证本地文件读写和评分，容器间的产物传递仍待验证。
 
 ### 答案评分
 
