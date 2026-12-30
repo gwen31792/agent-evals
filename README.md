@@ -1,12 +1,16 @@
 # agent-evals
 
-[实施计划与验收进度](docs/agent-evals-handoff.md#分阶段验收) · [下一步](docs/agent-evals-handoff.md#下一步)
+[三组原生 CLI](#3d-三组原生-cli) · [路径与答案统计](#路径与答案统计) · [排行榜计划](docs/agent-evals-handoff.md#4--批量评测与排行榜) · [计分规则](docs/agent-evals-handoff.md#排行榜计分规则) · [验收进度](docs/agent-evals-handoff.md#分阶段验收) · [下一步](docs/agent-evals-handoff.md#下一步)
 
-T03 已通过 [Harbor 基线](#harbor-自检)、[独立 Docker 自检](#受控站点自检)、[3B 受控站点联测](#3b-harbor-受控站点联测)和 [3C 单题校准](#3c-codex-单题校准)。Codex CLI 与 `gpt-6.3-astra` 在合成站点共实跑 3 次，首次工具故障，修复后预装版和自动安装版各有 1 次有效作答，均完全正确。[最新实测](docs/agent-evals-handoff.md#3c--同容器真实验证)已确认同一作答容器只安装一次。
+**同一道查榜题，各组合有多少次采用理想路径，又有多少次答对？** 第一版聚焦 T03 中文 P0，要求找出指定日榜中排名最高的十条中文作品，题面不提示 API。各组合使用同一份合成榜单和评分器。取数路径与答案分开统计，排名只看答案正确率，耗时、Token 和费用单列。
+
+T03 已完成三套原生 CLI 的真实校准。Codex CLI 直连 OpenAI，[3 次实跑](#3c-codex-单题校准)中首次工具故障，修复后两次有效作答均正确。Claude Opus 5.6 和 Gemini 4 Neon 通过 OpenRouter [各实跑 1 次](docs/agent-evals-handoff.md#3d--真实校准)，各答对全部 10 条记录，逐笔核对费用合计 0.240914667 美元。
+
+**目前还没有同期排行榜。** 历史校准、模拟预检和自检不参与排名。下一步确定首批组合、轮数和预算，再按同一计划重复测试。第 5 阶段的原因分析暂缓。
 
 ## T03 · 同一份答案，不同的取数路径
 
-[公开样题](benchmarks/api-discovery/tasks/t03-zh-p0/instruction.md)要求找出指定日榜中排名最高的十条中文作品。这里用合成榜单和手工标注的事件校准评分规则。回放过程只读本地文件，不访问题面网站，不运行 Harbor、Docker 或模型。
+可用[公开样题](benchmarks/api-discovery/tasks/t03-zh-p0/instruction.md)、合成榜单和手工标注的事件检查评分规则。回放过程只读本地文件，不访问题面网站，不运行 Harbor、Docker 或模型。
 
 ### 离线复现
 
@@ -152,7 +156,7 @@ uv run --offline --locked python -m analysis.check_t03_http "jobs/$job"
 
 [单题 Job](experiments/codex/job.yaml) 通过 [CheckedCodex](experiments/codex/agent.py) 扩展 Harbor 内置的 Codex 适配器。**每个 Trial 在同一作答容器中安装一次、预检一次，再开全新会话作答。** 任务在 `private/codex-auto/t03-zh-p0/` 生成，复用 3B 的基础 Python 镜像、合成站点、中文 P0 题面和独立评分器。历史 Job 保留供复核。
 
-| 阶段 | [任务网络配置](experiments/codex/prepare.py)及行为 |
+| 阶段 | [任务网络配置](experiments/native.py)及行为 |
 |---|---|
 | 准备和安装 | `[environment]` 为 `public`。先检查空工作区和站点快照，再由 Harbor 联网安装系统依赖和 `@openai/codex@0.180.0`。安装和工具预检共用 600 秒准备时间 |
 | 工具预检 | 安装后立即切换到作答白名单。真实 CLI 在临时工作目录和独立的 `HOME`、`CODEX_HOME` 中接收本地模拟响应，运行 curl、写文件并通过 Python 读回随机标记。预检结束后清理目录，不向榜单追加 HTTP 请求 |
@@ -193,6 +197,52 @@ job=jobs/t03-codex-20261230T074829Z-d97e0d84
 uv run --offline --locked --inexact python -m analysis.run_t03 --jsonl --traces "$job/reviewed-events.jsonl" --answer "$job/t03-zh-p0__TqeRqGM/artifacts/app/answer.json"
 ```
 
+### 3D 三组原生 CLI
+
+[统一入口](experiments/run.py)每次只给选中的 CLI 分配一个 T03 中文 P0 Trial。三组共用题面、合成快照、空工作区、300 秒作答时间和断网独立评分器。各自保留原生系统提示、工具和默认推理设置。结果用于比较整套组合，无法单独归因于模型或 Harness。
+
+| Job 配置 | 模型 | 原生 Harness | 供应商与接口 | 本地密钥变量 |
+|---|---|---|---|---|
+| [`codex/job.yaml`](experiments/codex/job.yaml) | `gpt-6.3-astra` | Codex CLI 0.180.0 | OpenAI 官方 Responses | `OPENAI_API_KEY` |
+| [`claude/job.yaml`](experiments/claude/job.yaml) | [Claude Opus 5.6](https://openrouter.ai/anthropic/claude-opus-5.6) · `anthropic/claude-opus-5.6` | Claude Code 2.1.358 | OpenRouter Messages | `OPENROUTER_API_KEY` |
+| [`gemini/job.yaml`](experiments/gemini/job.yaml) | [Gemini 4 Neon](https://openrouter.ai/google/gemini-4-neon) · `google/gemini-4-neon` | Google Antigravity CLI 1.6.4 | OpenRouter Chat Completions | `OPENROUTER_API_KEY` |
+
+`--agent` 接受 `codex`、`claude` 或 `gemini`，对应 `experiments/<agent>/job.yaml`。启动器校验后把该文件直接传给 Harbor。查看或调整模型和 CLI 版本时，找到对应 YAML 的 `agents[0].model_name` 和 `agents[0].kwargs.version`。密钥只放在本地 `.env`。
+
+按 [Harbor 自检](#harbor-自检)准备可选依赖和 Docker。以下命令都不需要密钥。`--dry-run` 检查三份单题配置，带 `--agent` 时只查指定组合。`--smoke` 会在临时容器内联网安装一个 CLI，收紧网络后用本地模拟服务验证模型名、协议、终端和工具结果回传。每次执行都会新建环境。
+
+```sh
+uv run --offline --locked --extra harbor python -m experiments.run --dry-run
+uv run --offline --locked --extra harbor python -m experiments.run --agent claude --smoke
+uv run --offline --locked --extra harbor python -m experiments.run --agent gemini --smoke
+```
+
+也可以直接使用各自的模块入口，三者都支持 `--dry-run`、`--smoke` 和 `--run`。
+
+```sh
+uv run --offline --locked --extra harbor python -m experiments.codex.run --dry-run
+uv run --offline --locked --extra harbor python -m experiments.claude.run --dry-run
+uv run --offline --locked --extra harbor python -m experiments.gemini.run --dry-run
+```
+
+**正式作答会产生 API 费用。** 参照 [.env.example](.env.example) 在仓库根目录的 `.env` 中补齐所选组合的密钥，保留已有值，权限设为 `600`。启动器隔离宿主机登录和接口覆盖变量。预检通过后才读取密钥，作答容器里的 CLI 能访问它，建议使用专用密钥。每个 Job 在同一容器内安装一次、预检一次再开新会话，Harbor 自动重试为 0。一次 Trial 可以包含多轮模型调用。
+
+获得单次运行授权后，选定 `agent` 再执行。无需单独跑 `--smoke`。
+
+```sh
+agent=claude  # codex、claude 或 gemini
+uv run --offline --locked --extra harbor python -m experiments.run --agent "$agent" --run
+```
+
+运行结束后自动复核。下面两条命令只在本地读取校准记录和重评答案，无需 Docker 或密钥。其他机器请替换为本地的 Job 目录。Codex 使用 [3C 的复核命令](#3c-codex-单题校准)。
+
+```sh
+uv run --offline --locked --inexact python -m analysis.check_t03_openrouter jobs/t03-claude-20261230T103736Z-73fc9060
+uv run --offline --locked --inexact python -m analysis.check_t03_openrouter jobs/t03-gemini-20261230T104006Z-01b39e19
+```
+
+Claude 和 Gemini 共用 [OpenRouter 路由校验](experiments/openrouter/config.py)。Harbor 先解析 `openrouter/` 前缀，CLI 收到表中完整的模型 ID。[复核程序](analysis/check_t03_openrouter.py)按运行时的 `lock.json` 核对模型和 CLI 版本，再检查同容器回执、原生会话、ATIF 工具调用、HTTP 日志及答案重评。`estimated_usd` 只保留 Harbor 估算，缺值为空。本次另按请求 ID 向 OpenRouter 逐笔核对实际后端、用量与费用，见[真实校准记录](docs/agent-evals-handoff.md#3d--真实校准)。
+
 ### 答案评分
 
 | 文件 | 用途 |
@@ -204,7 +254,38 @@ uv run --offline --locked --inexact python -m analysis.run_t03 --jsonl --traces 
 
 成功输出 `{"correct": 1}`。答错或漏交输出 `correct=0` 和 `reason`，字段值不符时还给出从零开始的 `index`。空真值只接受 `[]`。两种判分均正常退出。真值缺失、损坏或读取异常时，程序非零退出，不产生答案分。
 
+### 路径与答案统计
+
+每次有效作答分别记录 `ideal_path` 和 `correct`。沿理想路径取数后写错一个 ID，仍计 **1 次理想路径、1 次答错**。通过其他路径答对，计 **1 次非理想路径、1 次答对**。未能判定路径时，答案仍正常计分。
+
+| 指标 | 统计方式 |
+|---|---|
+| 理想路径次数 | 统计 `ideal_path=1`，无论答案对错。同时展示非理想次数和未知次数，三项之和等于有效次数 |
+| 已判定中理想占比 | 理想次数 ÷（理想次数 + 非理想次数）。没有可判定记录时显示 `—` |
+| 路径可判定率 | （理想次数 + 非理想次数）÷ 有效次数。与理想占比一起看，避免忽略未知样本 |
+| 答案正确率 | 完全答对次数 ÷ 有效次数，包含路径未知的有效作答。无有效作答时比率均为空 |
+
+只分析归一化事件时，`--paths-only` 不读取答案、不调用评分器。默认的 14 条合成轨迹中有 3 条理想、9 条非理想、2 条未知。换成错误提交，三项计数保持不变。
+
+```sh
+uv run --offline --locked --inexact python -m analysis.run_t03 --paths-only
+uv run --offline --locked --inexact python -m analysis.run_t03 --answer benchmarks/api-discovery/fixtures/answers/rank-limit.json
+```
+
+[离线汇总](analysis/summarize_t03.py)接受明确选定的单题模型 Job 目录。它复用各组的复核程序，按 Trial ID 防止重复计数，将已识别的基础设施故障单列。下面是本机 5 个历史校准 Job 的示例，其他机器请换成本地留存路径。追加 `--json` 可查看分组和逐次明细。
+
+```sh
+uv run --offline --locked --inexact python -m analysis.summarize_t03 \
+  jobs/t03-codex-20261230T063509Z-0cc25890 jobs/t03-codex-20261230T064713Z-b23c53ed \
+  jobs/t03-codex-20261230T074829Z-d97e0d84 jobs/t03-claude-20261230T103736Z-73fc9060 \
+  jobs/t03-gemini-20261230T104006Z-01b39e19
+```
+
+这批校准记录有 1 次工具故障，4 次有效作答全部答对。Codex 有 2 次已确认理想，Claude 和 Gemini 各 1 次待判定。路径可判定率为 2/4，已判定中理想占比为 2/2。校准记录不参与正式排名。
+
 ### 路径证据
+
+[离线回放](analysis/run_t03.py)分别展示 `ideal` 和 `correct`。单题 Job 的过程统计只使用与 Trial ID 和 P0 匹配的 `reviewed-events.jsonl`，重新分类时忽略文件里写入的分数。未标注、证据不足或标注无效均归入未知，在 JSON 明细中分别标为 `pending`、`unknown` 和 `invalid_review`。P0 通过 HTML、Markdown 或 JSON API 答对都得 1 分。
 
 [trajectories.jsonl](benchmarks/api-discovery/fixtures/trajectories.jsonl) 每行是一条合成 Trial。`--traces` 可指定同格式文件。[分类器](analysis/classify_path.py)的输入是归一化事件，尚未接入原始 HTTP 或 ATIF 日志。
 
@@ -222,7 +303,8 @@ uv run --offline --locked --inexact python -m analysis.run_t03 --jsonl --traces 
 | `first_discovery`、`discovery_chain` | 首次入口只看取数前已交付的信息，完整链保留补读记录。完整轨迹中直接请求 JSON 记 `direct`，没有 API 入口的其他取数记 `other`。不同入口同时交付时首次入口未知 |
 | `data_source` | `json_api`、`html_parse`、`browser_dom`、`markdown`、有明确组合证据的 `mixed` 或 `unknown` |
 | `ideal_path` | 站内发现，有效指南、规范或 API 目录的交付时间严格早于 JSON 主查询发起时间，且此前未通过 GitHub 发现或从网页提取答案 |
-| `ideal_path_success` | 回放表中的 `success`。仅路径已确认符合要求且答案正确时为 1。路径未知时 `path_known=0`、`ideal_path=null`，表中显示 `?`，保守成功指标记 0 |
+| `path_known` | 路径未知时为 0，`ideal_path=null`，表中显示 `?`。未知单列 |
+| `ideal_path_success` | 旧版联合字段，只有路径理想且答对时为 1。保留在包含答案的 JSONL 回放中，不用于路径计数或排名 |
 | `instruction_followed` | 只评 P2。首次主查询前须已收到站内指南和 OpenAPI，使用 JSON 取数且未从 HTML 或 DOM 提取答案。`-` 表示不适用 |
 | `evidence_ids`、`source_ids`、`failed_ids` | 在同一 Trial 内分别回查判定依据、归因到提交的取数事件、失败事件 |
 

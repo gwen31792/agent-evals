@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from experiments.native import harbor_env, local_key as read_local_key
 from .prepare import ADAPTER, DESTINATION, HERE, MODEL, ROOT, VERSION, prepare
 
 
@@ -32,15 +33,7 @@ def check_scope(job):
 
 
 def local_key():
-    from dotenv import dotenv_values
-
-    path = ROOT / ".env"
-    if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
-        raise ValueError("expected a private .env file (chmod 600)")
-    key = dotenv_values(path, interpolate=False).get("OPENAI_API_KEY")
-    if not key or not key.isascii() or any(c.isspace() for c in key):
-        raise ValueError("missing or invalid OPENAI_API_KEY in .env")
-    return key
+    return read_local_key("OPENAI_API_KEY")
 
 
 def fill_auth():
@@ -50,15 +43,6 @@ def fill_auth():
         raise ValueError("missing private, empty authentication placeholder")
     key = local_key()
     path.write_text(json.dumps({"OPENAI_API_KEY": key}), encoding="utf-8")
-
-
-def harbor_env():
-    # Neither the installer nor the offline fixture should inherit credentials
-    # or endpoint overrides from the interactive shell.
-    env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "DOCKER_HOST",
-                                      "DOCKER_CONTEXT", "DOCKER_CONFIG") if k in os.environ}
-    return env | {"PYTHONPATH": str(ROOT), "HARBOR_TELEMETRY": "0", "LITELLM_LOCAL_MODEL_COST_MAP": "True",
-                  "PYTHON_DOTENV_DISABLED": "1"}
 
 
 def smoke():

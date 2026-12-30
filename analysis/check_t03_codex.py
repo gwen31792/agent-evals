@@ -7,44 +7,11 @@ import re
 from pathlib import Path
 
 from experiments.codex.prepare import ADAPTER, DESTINATION, MODEL, ROOT, VERSION
-from experiments.pilot.archive import Archive, digest
 from experiments.pilot.prepare import ORIGIN
-from .check_t03_http import archive_log, check_collection, log_lines, read_lines, single_trial, timestamp
+from .check_t03_http import (
+    archive_log, check_agent_requests as check_requests, check_collection, log_lines, read_lines, single_trial, timestamp,
+)
 from .check_t03_job import TASK, check_artifacts, read_grade, read_json
-from .run_t03 import FIXTURES
-
-
-def check_requests(requests):
-    """Check the control probe and site, without assuming the Oracle's request order."""
-    archive = Archive((FIXTURES / "toplist.json").read_bytes())
-    if not requests or (requests[0]["method"], requests[0]["path"], requests[0]["status"]) != (
-        "GET", "/healthz", 200,
-    ):
-        raise ValueError("missing preflight probe")
-    instance = requests[0]["instance"]
-    ids = set()
-    for event in requests:
-        rid = event["request_id"]
-        if (
-            event["instance"] != instance or not re.fullmatch("[0-9a-f]{32}", instance)
-            or event["snapshot_sha256"] != archive.sha256
-            or not re.fullmatch("[0-9a-f]{32}", rid) or rid in ids
-        ):
-            raise ValueError("mismatched archive or duplicate request")
-        ids.add(rid)
-        # The site redacts unrecognized parameters and tag values. Do not
-        # reconstruct failed requests or pretend the redacted data was delivered.
-        if event["status"] != 200:
-            continue
-        status, media, body, _ = archive.render(
-            event["path"], event["params"], markdown=event["media_type"] == "text/markdown",
-        )
-        if event["method"] == "HEAD":
-            body = b""
-        if (event["method"] not in ("GET", "HEAD") or status != 200 or media != event["media_type"]
-                or event["bytes"] != len(body) or digest(body) != event["response_sha256"]):
-            raise ValueError("archive response cannot be reproduced")
-    return instance
 
 
 def tool_output_text(output):

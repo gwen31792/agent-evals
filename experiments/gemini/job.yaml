@@ -1,0 +1,28 @@
+schema_version: 2
+tasks:
+  - path: private/gemini/t03-zh-p0
+agents:
+  - import_path: experiments.gemini.agent:CheckedGemini
+    model_name: openrouter/google/gemini-4-neon
+    base_url: https://openrouter.ai/api/v1
+    model_api_format: openai_chat_completions
+    model_api_key_name: OPENROUTER_API_KEY
+    override_setup_timeout_sec: 600
+    extra_allowed_hosts: [openrouter.ai]
+    # Antigravity uses this protocol for OpenRouter's Chat Completions endpoint.
+    env:
+      AGY_LLM_GATEWAY_URL: https://openrouter.ai/api/v1
+      AGY_LLM_GATEWAY_WIRE_PROTOCOL: openai
+    kwargs:
+      version: "1.6.4"
+n_samples: 1
+n_concurrent_trials: 1
+retry:
+  max_retries: 0
+environment:
+  type: docker
+  delete: true
+artifacts:
+  - service: archive
+    source: /tmp/requests.jsonl
+    destination: archive/requests.jsonl

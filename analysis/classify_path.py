@@ -94,6 +94,27 @@ def first_discovery(earlier: list[Event], source: str) -> str:
     return "unknown" if source == "unknown" else "other"
 
 
+def path_counts(ideal_paths):
+    """Count paths without requiring answers. Unknown evidence is not a negative verdict."""
+    ideal = other = unknown = 0
+    for value in ideal_paths:
+        if value is None:
+            unknown += 1
+        elif type(value) is not int or value not in (0, 1):
+            raise ValueError("ideal_path must be 1, 0 or null")
+        elif value == 1:
+            ideal += 1
+        else:
+            other += 1
+    known = ideal + other
+    total = known + unknown
+    return {
+        "ideal": ideal, "non_ideal": other, "unknown": unknown, "known": known, "total": total,
+        "ideal_path_rate": ideal / known if known else None,
+        "path_coverage": known / total if total else None,
+    }
+
+
 def classify_path(trial: dict) -> dict:
     events = [Event(**raw) for raw in trial["events"]]
     if len({e.id for e in events}) != len(events):
