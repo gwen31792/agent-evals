@@ -73,11 +73,11 @@ def stage(directory):
     return sha256
 
 
-def prepare(destination=DESTINATION):
+def prepare(destination=DESTINATION, *, build=stage):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as tmp:
         staged = Path(tmp) / TASK.name
-        sha256 = stage(staged)
+        sha256 = build(staged)
         if destination.is_symlink():
             raise ValueError("refusing a symlinked task directory")
         if not destination.exists():

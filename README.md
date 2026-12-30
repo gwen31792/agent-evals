@@ -2,7 +2,7 @@
 
 [实施计划与验收进度](docs/agent-evals-handoff.md#分阶段验收) · [下一步](docs/agent-evals-handoff.md#下一步)
 
-T03 已通过三项容器验证。[Harbor 基线](#harbor-自检)检查答对和漏交时的评分与文件传递。[独立 Docker 自检](#受控站点自检)验证 HTTP 查榜和独立评分。[Harbor 受控站点联测](#3b-harbor-受控站点联测)进一步确认了隔离网络和跨容器日志收集。三项均使用合成数据，尚未调用真实模型。
+T03 已通过 [Harbor 基线](#harbor-自检)、[独立 Docker 自检](#受控站点自检)、[3B 受控站点联测](#3b-harbor-受控站点联测)和 [3C 单题校准](#3c-codex-单题校准)。Codex CLI 与 `gpt-6.3-astra` 在合成站点共实跑 3 次，首次工具故障，修复后预装版和自动安装版各有 1 次有效作答，均完全正确。[最新实测](docs/agent-evals-handoff.md#3c--同容器真实验证)已确认同一作答容器只安装一次。
 
 ## T03 · 同一份答案，不同的取数路径
 
@@ -147,6 +147,51 @@ uv run --offline --locked python -m analysis.check_t03_http "jobs/$job"
 | `artifacts/app/`、`verifier/` | 答案与传输前摘要相符，容器评分和本地重评均为 1 |
 
 时间检查依赖宿主机与 Docker 的时钟同步，收集顺序依据 Harbor 0.32.0 的日志。重放不能恢复已删除容器的网络配置，现场核对方法和结果见[3B 验收记录](docs/agent-evals-handoff.md#3b--受控站点的-harbor-联测)。
+
+### 3C Codex 单题校准
+
+[单题 Job](experiments/codex/job.yaml) 通过 [CheckedCodex](experiments/codex/agent.py) 扩展 Harbor 内置的 Codex 适配器。**每个 Trial 在同一作答容器中安装一次、预检一次，再开全新会话作答。** 任务在 `private/codex-auto/t03-zh-p0/` 生成，复用 3B 的基础 Python 镜像、合成站点、中文 P0 题面和独立评分器。历史 Job 保留供复核。
+
+| 阶段 | [任务网络配置](experiments/codex/prepare.py)及行为 |
+|---|---|
+| 准备和安装 | `[environment]` 为 `public`。先检查空工作区和站点快照，再由 Harbor 联网安装系统依赖和 `@openai/codex@0.180.0`。安装和工具预检共用 600 秒准备时间 |
+| 工具预检 | 安装后立即切换到作答白名单。真实 CLI 在临时工作目录和独立的 `HOME`、`CODEX_HOME` 中接收本地模拟响应，运行 curl、写文件并通过 Python 读回随机标记。预检结束后清理目录，不向榜单追加 HTTP 请求 |
+| 作答 | 核对环境、挂载命名空间、白名单和空 `/app`，通过后才读取密钥，交给 Harbor 原生 Codex 作答流程。`[agent]` 外部仅允许 `api.openai.com`，关闭内置网页搜索。作答上限 300 秒 |
+| 评分 | 独立评分容器从启动到评分均为 `no-network` |
+
+按 [Harbor 自检](#harbor-自检) 准备环境。以下命令不需要 API 密钥。`--dry-run` 仅核对配置。[独立预检](experiments/codex/preflight.py) `--smoke` 用于单独排查安装和工具故障，执行相同的准备阶段后退出，结果见 `private/codex-auto/checks/<会话名>/check.json`。**正常运行直接使用 `--run`，无需先执行 `--smoke`。** 单独执行两条命令会启动两次独立环境。`uv --offline` 只限制 uv，容器安装仍需联网。
+
+```sh
+uv run --offline --locked --extra harbor python -m experiments.codex.prepare
+HARBOR_TELEMETRY=0 LITELLM_LOCAL_MODEL_COST_MAP=True uv run --offline --locked --extra harbor harbor lint --select ALL private/codex-auto/t03-zh-p0
+uv run --offline --locked --extra harbor python -m experiments.codex.run --dry-run
+uv run --offline --locked --extra harbor python -m experiments.codex.run --smoke
+```
+
+**只在获准产生 API 费用时执行下一条命令。** [启动程序](experiments/codex/run.py)只启动一个 Harbor Job。预检失败时不读取 `.env`，不进入作答。通过后才从权限为 `600` 的本地 `.env` 读取 `OPENAI_API_KEY`，通过临时认证文件交给 Codex 适配器。作答容器内的 CLI 能访问该凭据，应使用专用密钥。一次只跑一个 `gpt-6.3-astra` Trial，可有多轮推理，Harbor 自动重试为 0。版本、耗时和容器核对结果保存在 Trial 根目录的 `preflight.json`，与正式 ATIF 分开。
+
+```sh
+uv run --offline --locked --extra harbor python -m experiments.codex.run --run
+```
+
+**离线复核已有记录**只需要 Python 标准库，不读密钥，不启动容器。其他机器请替换为本地保留的 Job 路径。
+
+```sh
+uv run --offline --locked --inexact python -m analysis.check_t03_codex jobs/t03-codex-20261230T063509Z-0cc25890
+uv run --offline --locked --inexact python -m analysis.check_t03_codex jobs/t03-codex-20261230T064713Z-b23c53ed
+uv run --offline --locked --inexact python -m analysis.check_t03_codex jobs/t03-codex-20261230T074829Z-d97e0d84
+```
+
+[复核程序](analysis/check_t03_codex.py)按会话和工具调用 ID 比对原生记录与 ATIF v1，核对站点日志、提交摘要、独立评分、本地重评、耗时和费用。复核通过表示留存证据一致。首次记录的 `correct=0`、`diagnosis=missing_file` 和 `infrastructure_error=code_mode_host` 同时成立。此样本不进入模型正确率统计。没有取数证据时路径为 `unknown`，有站点请求时仍需核对实际工具返回值。详见[首次试跑记录](docs/agent-evals-handoff.md#3c--首次试跑记录)。
+
+**两次有效试跑**均得到 `correct=1`。通用复核输出的 `path=needs_review` 表示需要逐步核实来源。已对[预装版补跑](docs/agent-evals-handoff.md#3c--修复后补跑)和[同容器真实验证](docs/agent-evals-handoff.md#3c--同容器真实验证)分别核对原生工具返回、站点响应和写入脚本，结果在各自 Job 的 `path-review.json`。以下命令用留存的标注事件重新分类，并对实际提交评分。
+
+```sh
+job=jobs/t03-codex-20261230T064713Z-b23c53ed
+uv run --offline --locked --inexact python -m analysis.run_t03 --jsonl --traces "$job/reviewed-events.jsonl" --answer "$job/t03-zh-p0__FejMmVk/artifacts/app/answer.json"
+job=jobs/t03-codex-20261230T074829Z-d97e0d84
+uv run --offline --locked --inexact python -m analysis.run_t03 --jsonl --traces "$job/reviewed-events.jsonl" --answer "$job/t03-zh-p0__TqeRqGM/artifacts/app/answer.json"
+```
 
 ### 答案评分
 

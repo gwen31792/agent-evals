@@ -89,11 +89,10 @@ def check_collection(trial, result, requests):
         timestamp(result["started_at"]) <= probe < start <= finish <= timestamp(result["finished_at"])
         and all(start <= sent <= finish for sent in client)
     ):
-        raise ValueError("archive traffic outside the Harbor trial or Oracle execution window")
+        raise ValueError("archive traffic outside the Harbor trial or agent execution window")
 
 
-def check_job(job):
-    """Check an actual single-Oracle Harbor job, not a standalone Docker run."""
+def single_trial(job):
     summary = read_json(job / "result.json")
     stats = summary["stats"]
     results = list(job.glob("*/result.json"))
@@ -110,13 +109,12 @@ def check_job(job):
         not result["id"] or config["job_id"] != summary["id"]
         or result["task_name"] != TASK.name or result["trial_name"] != trial.name
         or config["trial_name"] != trial.name or config["environment"]["type"] != "docker"
-        or config["task"]["path"] != f"private/pilot/{TASK.name}"
-        or config["agent"]["name"] != "oracle" or config["agent"]["model_name"] is not None
-        or result["agent_info"]["name"] != "oracle" or result["agent_info"]["model_info"] is not None
     ):
         raise ValueError("unexpected trial")
-    if stats["evals"]["oracle__adhoc"]["reward_stats"]["correct"] != {"1": [trial.name]}:
-        raise ValueError("job summary points to an unexpected trial or score")
+    return summary, trial, result
+
+
+def archive_log(trial):
     manifest = read_json(trial / "artifacts/manifest.json")
     log = trial / "artifacts/archive/requests.jsonl"
     entries = [entry for entry in manifest if entry["destination"] == "artifacts/archive/requests.jsonl"]
@@ -126,7 +124,22 @@ def check_job(job):
         or entries[0]["status"] != "ok"
     ):
         raise ValueError("missing or invalid archive log manifest")
-    requests = read_lines(log)
+    return read_lines(log)
+
+
+def check_job(job):
+    """Check an actual single-Oracle Harbor job, not a standalone Docker run."""
+    summary, trial, result = single_trial(job)
+    config = result["config"]
+    if (
+        config["task"]["path"] != f"private/pilot/{TASK.name}"
+        or config["agent"]["name"] != "oracle" or config["agent"]["model_name"] is not None
+        or result["agent_info"]["name"] != "oracle" or result["agent_info"]["model_info"] is not None
+    ):
+        raise ValueError("unexpected trial")
+    if summary["stats"]["evals"]["oracle__adhoc"]["reward_stats"]["correct"] != {"1": [trial.name]}:
+        raise ValueError("job summary points to an unexpected trial or score")
+    requests = archive_log(trial)
     evidence = check_http(requests, read_lines(trial / "agent/oracle.txt"))
     check_collection(trial, result, requests)
     check_trial(trial, result, "oracle")

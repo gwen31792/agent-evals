@@ -1,0 +1,28 @@
+schema_version: 2
+tasks:
+  - path: private/codex-auto/t03-zh-p0
+agents:
+  # Extends Harbor's Codex adapter with an in-place post-install check.
+  - import_path: experiments.codex.agent:CheckedCodex
+    model_name: openai/gpt-6.3-astra
+    # Online installation is timed separately from the 300 s answer phase.
+    override_setup_timeout_sec: 600
+    extra_allowed_hosts: [api.openai.com]
+    kwargs:
+      version: "0.180.0"
+      disable_web_search: true
+      config:
+        check_for_update_on_startup: false
+        analytics:
+          enabled: false
+n_samples: 1
+n_concurrent_trials: 1
+retry:
+  max_retries: 0
+environment:
+  type: docker
+  delete: true
+artifacts:
+  - service: archive
+    source: /tmp/requests.jsonl
+    destination: archive/requests.jsonl

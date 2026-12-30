@@ -16,7 +16,7 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def check_artifacts(trial, agent):
+def check_artifacts(trial, *, missing_answer):
     artifacts = trial / "artifacts"
     app = artifacts / "app"
     manifest = read_json(artifacts / "manifest.json")
@@ -25,7 +25,7 @@ def check_artifacts(trial, agent):
         if len(entries) != 1:
             raise ValueError(f"expected one manifest entry for {name}")
         entry = entries[0]
-        missing = agent == "nop" and name == "answer.json"
+        missing = missing_answer and name == "answer.json"
         path = app / name
         file_ok = not path.exists() if missing else path.is_file()
         if (
@@ -75,7 +75,7 @@ def check_trial(trial, result, agent):
         raise ValueError("unexpected Harbor reward")
     if read_grade(trial / "verifier") != (reward, diagnostics):
         raise ValueError("unexpected verifier reward or diagnosis")
-    if check_artifacts(trial, agent) != (reward, diagnostics):
+    if check_artifacts(trial, missing_answer=agent == "nop") != (reward, diagnostics):
         raise ValueError("saved artifacts disagree with the recorded grade")
 
 
