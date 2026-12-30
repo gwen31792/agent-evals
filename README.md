@@ -2,7 +2,7 @@
 
 [实施计划与验收进度](docs/agent-evals-handoff.md#分阶段验收) · [下一步](docs/agent-evals-handoff.md#下一步)
 
-T03 有两套容器自检。[Harbor 基线](#harbor-自检)验证答对和漏交时的评分与文件传递。[受控站点自检](#受控站点自检)用独立 Docker Compose 验证通过 HTTP 查榜、留存请求证据和独立评分。两套自检均使用合成数据，尚未开展真实模型试验。
+T03 已通过三项容器验证。[Harbor 基线](#harbor-自检)检查答对和漏交时的评分与文件传递。[独立 Docker 自检](#受控站点自检)验证 HTTP 查榜和独立评分。[Harbor 受控站点联测](#3b-harbor-受控站点联测)进一步确认了隔离网络和跨容器日志收集。三项均使用合成数据，尚未调用真实模型。
 
 ## T03 · 同一份答案，不同的取数路径
 
@@ -118,7 +118,35 @@ uv run --offline --locked python -m experiments.pilot.docker_check --check priva
 
 站点提供简化的 HTML、Markdown、关于页、发现链接、指南、OpenAPI、API 目录和单标签查询。没有模拟生产站点的完整浏览器交互、GitHub 或其他日期。[固定客户端](experiments/pilot/solve.sh)预先知道请求顺序。四次成功只能验证取数与证据链，不能计为模型自主发现 API。
 
-[单题 Harbor 配置](experiments/pilot/job.yaml)另用同一生成目录，只配置一次 Oracle。其配置预检、独立 Docker 实测和待验收项见[受控站点验收记录](docs/agent-evals-handoff.md#受控站点验收记录)。
+#### 3B Harbor 受控站点联测
+
+[单题 Job](experiments/pilot/job.yaml) 让 Harbor 在 Docker 中运行一次 Oracle，无模型、无自动重试。先按[Harbor 自检](#harbor-自检)同步可选依赖，确认 Docker 引擎可用。以下预检会生成或核对任务，不启动容器。
+
+```sh
+export HARBOR_TELEMETRY=0 LITELLM_LOCAL_MODEL_COST_MAP=True
+uv run --offline --locked python -m experiments.pilot.prepare &&
+uv run --offline --locked --extra harbor harbor lint --select ALL private/pilot/t03-zh-p0 &&
+uv run --offline --locked --extra harbor harbor run --dry-run --config experiments/pilot/job.yaml
+```
+
+预检应识别 1 个 Trial。以下命令会启动容器，首次构建可能需要拉取镜像。每次使用新 Job 名，保留完整的 `jobs/$job/` 目录。
+
+```sh
+job="t03-http-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+uv run --offline --locked --extra harbor harbor run --config experiments/pilot/job.yaml --job-name "$job" &&
+uv run --offline --locked python -m analysis.check_t03_http "jobs/$job"
+```
+
+只复核已有 Job 时，用实际目录运行最后一行即可，无需 Docker 或 Harbor。[复核程序](analysis/check_t03_http.py)输出 Job ID、Trial ID、站点实例、快照摘要、`client_requests=4` 和 `correct=1`。任一检查失败都会非零退出。
+
+| 留存材料 | 通过条件 |
+|---|---|
+| Job 和 Trial 的 `result.json` | 只有一次受控站点 Oracle，汇总指向本 Trial，独立评分有效，重试和异常均为 0 |
+| `trial.log`、`artifacts/manifest.json` | 健康检查和答案摘要生成成功。Harbor 先停 `main`，再从 `archive` 收取 `/tmp/requests.jsonl`，清单状态为 `ok` |
+| `artifacts/archive/requests.jsonl`、`agent/oracle.txt` | `/healthz` 在 Oracle 执行前，4 次取数在执行期间。逐条核对请求 ID、响应体摘要和重建的响应 |
+| `artifacts/app/`、`verifier/` | 答案与传输前摘要相符，容器评分和本地重评均为 1 |
+
+时间检查依赖宿主机与 Docker 的时钟同步，收集顺序依据 Harbor 0.32.0 的日志。重放不能恢复已删除容器的网络配置，现场核对方法和结果见[3B 验收记录](docs/agent-evals-handoff.md#3b--受控站点的-harbor-联测)。
 
 ### 答案评分
 

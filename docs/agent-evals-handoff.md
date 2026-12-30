@@ -1,6 +1,6 @@
 # agent-evals 实施计划 · 榜单 API 发现实验
 
-**当前进度（2026-12-30）**　T03 已通过 [2B Harbor 基线](#docker-验收记录)和 [3A 独立 Docker 受控站点验证](#受控站点验收记录)。54 项离线测试通过。新站点的 Harbor Job 已通过预检，实际调度和日志收集待验收。尚未调用真实模型。
+**当前进度（2026-12-30）**　T03 已通过 [2B Harbor 基线](#docker-验收记录)、[3A 独立 Docker 自检](#受控站点验收记录)和 [3B Harbor 受控站点联测](#3b--受控站点的-harbor-联测)。57 项离线测试通过。下一步是 3C 单题校准，尚未授权或调用真实模型。
 
 [离线复现](../README.md#离线复现) · [分阶段验收](#分阶段验收) · [下一步](#下一步) · [实验设计](#实验设计) · [新对话启动提示词](#新对话启动提示词)
 
@@ -15,8 +15,8 @@
 | 2A · 本地自检 | 已完成 | 参考解得 1，先限名次、漏交和无效 JSON 得 0。真值损坏时非零退出，不留成绩。原有 28 项测试和新增 8 项脚本联测均通过 |
 | 2B · Harbor 自检 | 已完成 | 两次作答前检查通过，Docker 独立评分得到 Oracle 1、Nop 0。已按 Trial ID 核对产物清单、答案、诊断及本地重评结果 |
 | 3A · 受控站点 | 已完成 | 同一份合成原榜用于网页和 API，固定真值独立保存。独立 Docker 中 4 次 HTTP 取数与客户端收据一致，容器评分和本地重评均为 1 |
-| 3B · 受控站点的 Harbor 联测 | **已预检，待实跑** | 用单题 Oracle 验证 Harbor 共享隔离网络、站点产物收集和独立评分。按 Job ID、Trial ID 核对请求和收据 |
-| 3C · 一组真实试跑 | 待授权 | 确定调用权限、预算、Harness 和模型。先校准一题，核对原生日志、ATIF、实际网络证据、答案分、耗时与费用，再决定是否扩大到 10 次 |
+| 3B · 受控站点的 Harbor 联测 | 已完成 | 单题 Oracle 得 1 分。已核对共享隔离网络、停止作答容器后的站点日志、4 份收据、独立评分和离线重评 |
+| 3C · 一组真实试跑 | **待授权** | 确定调用权限、预算、Harness 和模型。先校准一题，核对原生日志、ATIF、实际网络证据、答案分、耗时与费用，再决定是否扩大到 10 次 |
 | 4 · 交叉对照 | 待实施 | 验证共同模型组合，预先冻结口径、固定快照、随机顺序，保留全部异常与重试记录。人工抽查各类路径，输出分组报告和可追溯的失败案例 |
 | 5 · 复现实验 | 待实施 | 新环境按锁文件复建，历史材料可重新评分。再开展站点消融、工具返回值对照和保留题验证 |
 
@@ -72,23 +72,47 @@ uv run --offline --locked python -m experiments.pilot.docker_check --check priva
 
 [新增的 9 项测试](../tests/test_pilot.py)包含回环 HTTP 联测、缺号榜、先限原榜、跨实例混用、缺收据和修改评分等情况。服务端只记录已知路径、筛选后的参数及响应元数据，客户端收据只含请求 ID 和响应体摘要。客户端按固定顺序执行，不能用这些请求统计模型的发现路径。
 
-**3B 预检与模拟**　[单题 Job](../experiments/pilot/job.yaml)配置 1 次 Oracle、并发 1、自动重试 0。Task 和 Job 均通过 Harbor 0.32.0 随包 schema 和配置模型校验。`harbor lint --select ALL` 无发现，`--dry-run` 识别 1 个 Trial，Oracle 没有 kwargs schema。使用本机 Docker 实测日志和模拟文件源调用 Harbor 的 `ArtifactHandler`，确认产物清单记录 `service=archive`、`status=ok`、`destination=artifacts/archive/requests.jsonl`。测试中的 Job 和 Trial 元数据为合成值。
-
-本次授权允许用 Docker 验证受控站点，明确排除模型调用。实际 `harbor run` 被自动审批拒绝，理由是通用运行入口可能触发模型试验，未创建新 Job。随后完成的 3A 使用独立 Docker Compose 和固定脚本。首次独立构建因 Buildx 缓存写入权限失败，在取得权限后使用新目录完成。
-
-## 下一步
+3A 首次独立构建因 Buildx 缓存写入权限失败，取得权限后使用新目录完成。当时通用 `harbor run` 入口未通过自动审批，未创建 Job。3B 前期仅用模拟文件源验证了 Harbor 的 `ArtifactHandler` 和清单格式。
 
 ### 3B · 受控站点的 Harbor 联测
 
-另行明确授权后，先验收无模型的单题 Oracle。使用 [生成器](../experiments/pilot/prepare.py)准备 `private/pilot/t03-zh-p0/` 并检查 [Job](../experiments/pilot/job.yaml)。Harbor 0.32.0 的网络隔离组件会让未显式配置网络的服务共用网络命名空间。实跑时核对 `main` 能否通过 `127.0.0.1:8080` 访问 `archive`，以及停止 `main` 后能否从站点容器收取日志。独立 Docker 的网络配置不能证明 Harbor 已做到这两点。
+单独获准后，使用[单题 Job](../experiments/pilot/job.yaml)实跑一次 Oracle 1.0.0。2026-12-30 13:58:52 至 13:59:37（UTC+8）共 45.1 秒。并发 1，异常 0，重试 0。仅访问本地合成站点，没有调用模型或生产站点。
 
-有实际 Job 后，用 `uv run --offline --locked python -m analysis.check_t03_http "jobs/$job"` 核对单题身份、独立评分、传输记录、站点清单及 `agent/oracle.txt` 中的 4 份收据。仅在这项校准中限定请求顺序。真实模型可以通过不同路径作答。
+| 运行标识 | 留存值 |
+|---|---|
+| Job ID | `5c6af814-9406-4501-8b70-5023494a05ac` |
+| Trial ID | `2501f934-c5ba-4f7f-93da-0d169d9d4621` |
+| Trial 目录 | `jobs/t03-http-20261230T055826Z-26438/t03-zh-p0__DhZe5NP/` |
+| 作答站点实例 | `d1f234c86d2d4713b1530bfbdac75f1d` |
+| Job 与 Trial 的 `lock.json` | 任务摘要均为 `sha256:dfc11cadd19eb984223788e287de6ecb5cb48babb36850391d6bbea92f441d9d`，原榜与 3A 相同 |
+
+运行时工作区干净，Git 版本为 `e647775f94fb`。使用 Python 3.15.2、uv 0.14.0、Harbor 0.32.0、Docker 29.10.2、Compose 5.8.1 和 Linux arm64 引擎。Task 和 Job 前期已通过随包 schema 校验。实跑前重新生成并比对任务，`harbor lint --select ALL` 无发现，`--dry-run` 识别 1 个 Trial。Oracle 未提供 kwargs schema，本次没有传入 kwargs。镜像 OS 预检提示跳过，实际构建和运行成功。
+
+| 核对项 | 现场证据 |
+|---|---|
+| 共享隔离网络 | 用 `docker inspect` 核对作答环境中 `main` 和 `archive` 的 `HostConfig.NetworkMode`，两者均指向同一个隔离容器。其日志显示初始策略为 `no-network`。作答前的空目录检查和 `127.0.0.1:8080/healthz` 快照检查通过 |
+| 收集顺序 | `trial.log` 记录主服务停止后开始收集站点产物。Docker 事件中，`main` 退出约 86 毫秒后，`archive` 出现 `archive-path` 事件。清单中 `/tmp/requests.jsonl` 的服务为 `archive`，状态为 `ok` |
+| HTTP 取数 | 另计 1 次健康检查。Oracle 执行期间依次请求首页、指南、标签候选和主查询，均返回 200。站点日志与 `agent/oracle.txt` 中 4 份收据的请求 ID 和响应体摘要逐条相符 |
+| 独立评分 | Harbor 另起一组 `main`、`archive` 和隔离容器，使用独立的网络命名空间。答案和传输前摘要均收集成功，10 对排名与 ID 全部匹配。`reward_valid=true`，容器评分和离线重评均为 `correct=1` |
+| 清理 | 本次 6 个容器均未挂载主机目录或发布端口。按两个 Compose 项目标识检查，结束后无遗留容器、网络或卷。保留原有的 Harbor 隔离组件镜像 |
+
+本机另存 `jobs/t03-http-20261230T055826Z-26438/docker-observations.json`，含容器与镜像 ID、网络模式、部分 Docker 事件及文件摘要。这是现场补充记录，Harbor 不会自动生成。未探测外网连通性。
+
+**离线复核**　保留原始 Job 时可在 Docker 关闭后运行下列命令。新环境按 [README](../README.md#3b-harbor-受控站点联测)生成自己的 Job。
+
+```sh
+uv run --offline --locked python -m analysis.check_t03_http jobs/t03-http-20261230T055826Z-26438
+```
+
+实跑后，在临时副本中把请求日志和收据一起换成 3A 的旧文件，原程序仍会通过。[复核程序](../analysis/check_t03_http.py)现按带时区的 Trial 时间分别检查健康请求和 Oracle 请求，并核对 Job 汇总、Trial 身份和收集顺序。[回归测试](../tests/test_pilot.py)覆盖整套旧证据、错误归属、重试和停机失败。只对固定 Oracle 限定这 4 次请求，不据此判断模型的发现路径。
+
+## 下一步
 
 ### 3C · 一组真实试跑
 
 先确认允许调用的模型、Harness、工具、网络范围和预算。受控站点已对齐合成真值，容器禁用外网。需确认模型调用从哪里发起，容器内 CLI 不能直接沿用这份配置访问外部模型。若选择生产只读查询，需要另行核验真值，不能直接沿用合成答案。
 
-获准后先跑一个组合的一道题，按 Trial ID 核对原生日志、ATIF、实际网络证据、答案分、耗时及费用。单题验收后再决定是否扩大到 10 次。
+获准后为真实试跑另建 Job，保留 3B 的 Oracle 对照。先跑一个组合的一道题，按 Trial ID 核对原生日志、ATIF、实际网络证据、答案分、耗时及费用。模型不会自动生成 Oracle 收据，需从工具返回值判断交付情况。证据不足的路径标为未知。单题验收后再决定是否扩大到 10 次。
 
 ## 方案与依据
 
@@ -107,7 +131,7 @@ uv run --offline --locked python -m experiments.pilot.docker_check --check priva
 | mise + uv | mise 管 Python 和 uv，uv 管根目录的 `.venv` 与 `uv.lock`。早先的 PDM 方案已作废 |
 | 公开方法，隔离盲测 | 公开可复现的小样和评分方法，保留未公开题目与答案。原始运行资料默认不进 Git |
 
-榜单网站此前已完成 API 发现入口改造，详见[站点基线](#站点基线)。网站历史验收与评测工程的合成样本分别记录。当前仓库的[答案评分器](../benchmarks/api-discovery/tasks/t03-zh-p0/tests/evaluate.py)只读取提交和独立真值，[路径分类器](../analysis/classify_path.py)只读取归一化事件，[回放程序](../analysis/run_t03.py)负责合并结果。Harbor 自检仅验证答案分和产物传递，尚未接入原始 ATIF 或真实模型。
+榜单网站此前已完成 API 发现入口改造，详见[站点基线](#站点基线)。网站历史验收与评测工程的合成样本分别记录。当前仓库的[答案评分器](../benchmarks/api-discovery/tasks/t03-zh-p0/tests/evaluate.py)只读取提交和独立真值，[路径分类器](../analysis/classify_path.py)只读取归一化事件，[回放程序](../analysis/run_t03.py)负责合并结果。Harbor 自检已验证答案分、产物传递和固定客户端的 HTTP 证据，尚未接入原始 ATIF 或真实模型。
 
 **仍待验证或选择** 的有可交叉运行的模型和 CLI、真实试跑的站点快照、网络与浏览器能力、首批预算和观测覆盖率。尚未落地的目录、任务编号、字段和试验规模均为建议值。
 
@@ -316,7 +340,7 @@ uv run --locked --extra harbor harbor job schema
 
 ## Harbor 使用
 
-T03 的 [Oracle 和 Nop 基线](../README.md#harbor-自检)已完成[本机容器验收](#docker-验收记录)。[受控站点 Job](../experiments/pilot/job.yaml)只完成了 Harbor 预检，实际容器结果需按 Trial 复核。
+T03 的 [Oracle 和 Nop 基线](../README.md#harbor-自检)已完成[本机容器验收](#docker-验收记录)。[受控站点 Job](../experiments/pilot/job.yaml)也已[实跑并按 Trial 复核](#3b--受控站点的-harbor-联测)。
 
 ### 外层评测与内层 Agent
 

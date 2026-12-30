@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tomllib
 import unittest
+from datetime import UTC, datetime, timedelta
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -202,33 +203,115 @@ class PilotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "network"):
             check_run(run)
 
-    def test_single_harbor_job_shape_with_real_http_and_synthetic_metadata(self):
+    def make_harbor_trial(self):
+        # Real loopback requests and verifier, with Harbor 0.32 metadata.
         job = self.root / "job"
         trial = job / "t03-zh-p0__demo"
         app = trial / "artifacts/app"
-        self.control(app)
+        started = datetime.now(UTC).isoformat()
+        events, _ = self.control(app)
         verify(app, trial / "verifier").check_returncode()
+        finished = datetime.now(UTC).isoformat()
         (trial / "agent").mkdir()
         (trial / "artifacts/archive").mkdir()
         shutil.move(app / "client.jsonl", trial / "agent/oracle.txt")
         shutil.move(app / "requests.jsonl", trial / "artifacts/archive/requests.jsonl")
         write_json(job / "result.json", {
-            "id": "job", "finished_at": "done", "n_total_trials": 1,
-            "stats": {"n_completed_trials": 1, "n_errored_trials": 0},
+            "id": "job", "finished_at": finished, "n_total_trials": 1,
+            "stats": {
+                "n_completed_trials": 1, "n_errored_trials": 0, "n_retries": 0,
+                "evals": {"oracle__adhoc": {"reward_stats": {"correct": {"1": [trial.name]}}}},
+            },
         })
         write_json(trial / "result.json", {
-            "id": "trial", "config": {"job_id": "job"}, "trial_name": trial.name, "task_name": TASK.name,
-            "agent_info": {"name": "oracle"}, "exception_info": None, "reward_valid": True,
+            "id": "trial", "trial_name": trial.name, "task_name": TASK.name,
+            "config": {
+                "job_id": "job", "trial_name": trial.name, "environment": {"type": "docker"},
+                "agent": {"name": "oracle", "model_name": None}, "task": {"path": f"private/pilot/{TASK.name}"},
+            },
+            "started_at": started, "finished_at": finished,
+            "agent_execution": {"started_at": events[1]["started_at"], "finished_at": events[-1]["started_at"]},
+            "agent_info": {"name": "oracle", "model_info": None}, "exception_info": None, "reward_valid": True,
             "verifier_environment_mode": "separate", "verifier_result": {"rewards": {"correct": 1}},
         })
+        (trial / "trial.log").write_text(
+            "Healthcheck passed\nCollecting main service artifacts\n"
+            "Collect hook in service 'main' completed\nStopping main service before sidecar evidence collection\n"
+            "Main service stopped\nCollecting sidecar artifacts from services: ['archive']\n"
+        )
         entries = [{"source": path, "destination": f"artifacts{path}", "type": "file", "status": "ok"}
                    for path in self.config["artifacts"]]
         entries.append({"service": "archive", "source": "/tmp/requests.jsonl", "type": "file",
                         "destination": "artifacts/archive/requests.jsonl", "status": "ok"})
+        write_json(trial / "artifacts/manifest.json", entries)
+        return trial
+
+    def test_single_harbor_job_shape_with_real_http_and_synthetic_metadata(self):
+        trial = self.make_harbor_trial()
         manifest = trial / "artifacts/manifest.json"
-        write_json(manifest, entries)
-        self.assertEqual(check_job(job)["trial_id"], "trial")
+        entries = read_json(manifest)
+        self.assertEqual(check_job(trial.parent)["trial_id"], "trial")
         for change in ({"service": "main"}, {"status": "failed"}):
             write_json(manifest, [*entries[:-1], entries[-1] | change])
             with self.assertRaisesRegex(ValueError, "manifest"):
-                check_job(job)
+                check_job(trial.parent)
+
+    def test_harbor_rejects_mixed_trial_identity_and_retries(self):
+        trial = self.make_harbor_trial()
+        path = trial / "result.json"
+        result = read_json(path)
+        for config in (
+            {"job_id": "another"}, {"trial_name": "another"}, {"environment": {"type": "local"}},
+            {"agent": {"name": "oracle", "model_name": "unexpected"}},
+            {"task": {"path": f"benchmarks/api-discovery/tasks/{TASK.name}"}},
+        ):
+            write_json(path, result | {"config": result["config"] | config})
+            with self.subTest(config=config), self.assertRaisesRegex(ValueError, "unexpected trial"):
+                check_job(trial.parent)
+        write_json(path, result)
+        summary = trial.parent / "result.json"
+        job = read_json(summary)
+        job["stats"]["evals"]["oracle__adhoc"]["reward_stats"]["correct"]["1"] = ["another"]
+        write_json(summary, job)
+        with self.assertRaisesRegex(ValueError, "unexpected trial"):
+            check_job(trial.parent)
+        job["stats"]["evals"]["oracle__adhoc"]["reward_stats"]["correct"]["1"] = [trial.name]
+        job["stats"]["n_retries"] = 1
+        write_json(summary, job)
+        with self.assertRaisesRegex(ValueError, "single-trial"):
+            check_job(trial.parent)
+
+    def test_harbor_rejects_matched_receipts_from_outside_execution(self):
+        trial = self.make_harbor_trial()
+        path = trial / "artifacts/archive/requests.jsonl"
+        events = read_lines(path)
+        receipts = read_lines(trial / "agent/oracle.txt")
+        # Moving the whole exchange preserves all four IDs, digests and the order.
+        old = [
+            event | {"started_at": (datetime.fromisoformat(event["started_at"]) - timedelta(days=1)).isoformat()}
+            for event in events
+        ]
+        self.assertEqual(check_http(old, receipts)["client_requests"], 4)
+        path.write_text("".join(json.dumps(event) + "\n" for event in old))
+        with self.assertRaisesRegex(ValueError, "execution window"):
+            check_job(trial.parent)
+        path.write_text("".join(json.dumps(event) + "\n" for event in events))
+        result = read_json(trial / "result.json")
+        for change in ({"started_at": events[0]["started_at"]}, {"started_at": events[2]["started_at"]},
+                       {"finished_at": events[-2]["started_at"]}):
+            write_json(trial / "result.json", result | {"agent_execution": result["agent_execution"] | change})
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "execution window"):
+                check_job(trial.parent)
+
+    def test_harbor_requires_main_stop_before_archive_collection(self):
+        trial = self.make_harbor_trial()
+        log = trial / "trial.log"
+        lines = log.read_text().splitlines()
+        failure = "Failed to stop main service before sidecar collection: simulated"
+        for changed in (
+            lines[1:], lines[:-1], lines[:-2] + [failure, lines[-1]],
+            lines[:-2] + [lines[-1], lines[-2]], lines + [failure],
+        ):
+            log.write_text("\n".join(changed) + "\n")
+            with self.subTest(lines=changed), self.assertRaisesRegex(ValueError, "collection evidence"):
+                check_job(trial.parent)

@@ -11,6 +11,13 @@ from .check_t03_job import TASK, check_trial, read_json
 from .run_t03 import FIXTURES
 
 
+def timestamp(value):
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        raise ValueError("expected a timestamp with a time zone")
+    return parsed
+
+
 def check_http(requests, receipts):
     archive = Archive((FIXTURES / "toplist.json").read_bytes())
     query = {"list_date": archive.date, "period_type": "day"}
@@ -26,8 +33,8 @@ def check_http(requests, receipts):
     seen = set()
     previous = None
     for i, (event, (path, params)) in enumerate(zip(requests, expected, strict=True)):
-        start = datetime.fromisoformat(event["started_at"])
-        if start.tzinfo is None or (previous and start < previous):
+        start = timestamp(event["started_at"])
+        if previous and start < previous:
             raise ValueError("invalid request timeline")
         previous = start
         request_id = event["request_id"]
@@ -48,31 +55,68 @@ def check_http(requests, receipts):
     return {"instance": instance, "snapshot_sha256": archive.sha256, "client_requests": len(receipts)}
 
 
-def read_lines(path):
+def log_lines(path):
     if path.is_symlink():
         raise ValueError(f"unexpected log symlink: {path}")
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    return path.read_text(encoding="utf-8").splitlines()
+
+
+def read_lines(path):
+    return [json.loads(line) for line in log_lines(path)]
+
+
+def check_collection(trial, result, requests):
+    # Harbor 0.32 can continue collecting after a failed main-service stop.
+    # A successful download alone does not establish the order of operations.
+    milestones = [
+        "Healthcheck passed",
+        "Collect hook in service 'main' completed",
+        "Main service stopped",
+        "Collecting sidecar artifacts from services: ['archive']",
+    ]
+    lines = log_lines(trial / "trial.log")
+    stop_failed = any(line.startswith("Failed to stop main service before sidecar collection") for line in lines)
+    if stop_failed or [line for line in lines if line in milestones] != milestones:
+        raise ValueError("missing or out-of-order Harbor collection evidence")
+
+    # A complete request/receipt pair from another run also passes check_http.
+    # Only the Trial timestamps include a timezone in Harbor 0.32.
+    execution = result["agent_execution"]
+    start = timestamp(execution["started_at"])
+    finish = timestamp(execution["finished_at"])
+    probe, *client = (timestamp(event["started_at"]) for event in requests)
+    if not (
+        timestamp(result["started_at"]) <= probe < start <= finish <= timestamp(result["finished_at"])
+        and all(start <= sent <= finish for sent in client)
+    ):
+        raise ValueError("archive traffic outside the Harbor trial or Oracle execution window")
 
 
 def check_job(job):
     """Check an actual single-Oracle Harbor job, not a standalone Docker run."""
     summary = read_json(job / "result.json")
+    stats = summary["stats"]
     results = list(job.glob("*/result.json"))
     if (
         not summary["id"] or not summary["finished_at"] or summary["n_total_trials"] != 1
-        or summary["stats"]["n_completed_trials"] != 1 or summary["stats"]["n_errored_trials"] != 0
-        or len(results) != 1
+        or stats["n_completed_trials"] != 1 or stats["n_errored_trials"] != 0
+        or stats["n_retries"] != 0 or len(results) != 1
     ):
         raise ValueError("expected a finished single-trial job")
     trial = results[0].parent
     result = read_json(results[0])
+    config = result["config"]
     if (
-        not result["id"] or result["config"]["job_id"] != summary["id"]
+        not result["id"] or config["job_id"] != summary["id"]
         or result["task_name"] != TASK.name or result["trial_name"] != trial.name
-        or result["agent_info"]["name"] != "oracle"
+        or config["trial_name"] != trial.name or config["environment"]["type"] != "docker"
+        or config["task"]["path"] != f"private/pilot/{TASK.name}"
+        or config["agent"]["name"] != "oracle" or config["agent"]["model_name"] is not None
+        or result["agent_info"]["name"] != "oracle" or result["agent_info"]["model_info"] is not None
     ):
         raise ValueError("unexpected trial")
-    check_trial(trial, result, "oracle")
+    if stats["evals"]["oracle__adhoc"]["reward_stats"]["correct"] != {"1": [trial.name]}:
+        raise ValueError("job summary points to an unexpected trial or score")
     manifest = read_json(trial / "artifacts/manifest.json")
     log = trial / "artifacts/archive/requests.jsonl"
     entries = [entry for entry in manifest if entry["destination"] == "artifacts/archive/requests.jsonl"]
@@ -82,7 +126,10 @@ def check_job(job):
         or entries[0]["status"] != "ok"
     ):
         raise ValueError("missing or invalid archive log manifest")
-    evidence = check_http(read_lines(log), read_lines(trial / "agent/oracle.txt"))
+    requests = read_lines(log)
+    evidence = check_http(requests, read_lines(trial / "agent/oracle.txt"))
+    check_collection(trial, result, requests)
+    check_trial(trial, result, "oracle")
     return {"job_id": summary["id"], "trial_id": result["id"], "correct": 1, **evidence}
 
 
