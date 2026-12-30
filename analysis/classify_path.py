@@ -148,13 +148,13 @@ def classify_path(trial: dict) -> dict:
     chain = [e.target for e in discoveries]
     html = [e for e in rows if e.data_source in HTML]
     prior_html = any(e.delivered < start for e in html)
-    ideal = (
-        source == "json_api"
-        and first in SITE
-        and bool(prior & DOCS)
-        and not prior & GITHUB
-        and not prior_html
-    )
+    # The three equal-weight checks partition the original strict P0 rule.
+    # In particular, a document fetched after the query earns no credit.
+    components = {
+        "site_first": int(first in SITE and prior.isdisjoint(GITHUB)),
+        "docs_before_query": int(bool(prior & DOCS)),
+        "json_without_prior_html": int(source == "json_api" and not prior_html),
+    }
     fallback = any(
         e.fallback_from in failed and failed[e.fallback_from].delivered < e.start
         for e in selected
@@ -191,6 +191,8 @@ def classify_path(trial: dict) -> dict:
             e.id for e in visible if e.discovery or e.data_source or e.id in failed
         ],
         "source_ids": [e.id for e in selected],
-        "ideal_path": int(ideal) if known else None,
+        "ideal_path": int(all(components.values())) if known else None,
+        "path_components": components if known else None,
+        "path_match": sum(components.values()) / len(components) if known else None,
         "instruction_followed": followed,
     }

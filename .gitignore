@@ -232,4 +232,4 @@ credentials/
 credentials.json
 *.pem
 *.key
-/reports/tmp/
+/reports/

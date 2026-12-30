@@ -325,6 +325,19 @@ class NativeAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((env["KIMI_MODEL_NAME"], env["KIMI_MODEL_BASE_URL"], env["KIMI_MODEL_PROVIDER_TYPE"]),
                          (self.model, KIMI.base_url, "openai"))
 
+    async def test_optional_measurement_only_after_preflight_and_before_upload(self):
+        os.environ["T03_MEASURE_USAGE"] = "1"
+        agent = self.agent(KIMI)
+        with patch("experiments.openrouter.usage.begin", side_effect=RuntimeError("unavailable")) as begin:
+            await agent.setup(self.env)
+            begin.assert_not_called()
+            self.key.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                await agent.run("T03 fixture", self.env, None)
+            begin.assert_called_once_with(self.root / "usage", "private-fixture-only")
+            self.assertFalse(self.token.exists())
+            self.env.upload_file.assert_not_called()
+
     async def test_qwen_uses_openai_client(self):
         command, env = await self.run_native(QWEN)
         self.assertIn("qwen --yolo --auth-type openai", command)

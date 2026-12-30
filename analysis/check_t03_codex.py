@@ -8,6 +8,7 @@ from pathlib import Path
 
 from experiments.codex.prepare import ADAPTER, DESTINATION, MODEL, ROOT, VERSION
 from experiments.pilot.prepare import ORIGIN
+from experiments.snapshots import for_task
 from .check_t03_http import (
     archive_log, check_agent_requests as check_requests, check_collection, log_lines, read_lines, single_trial, timestamp,
 )
@@ -109,9 +110,9 @@ def check_job(job):
     # skip_install flag. Never treat that configuration as a new install.
     task_path = config["task"]["path"]
     legacy = task_path == f"private/codex/{TASK.name}"
+    snapshot = None if legacy else for_task(task_path, DESTINATION.relative_to(ROOT).as_posix())
     if (
-        (not legacy and task_path != DESTINATION.relative_to(ROOT).as_posix())
-        or (agent.get("name"), agent.get("import_path")) != (("codex", None) if legacy else (None, ADAPTER))
+        (agent.get("name"), agent.get("import_path")) != (("codex", None) if legacy else (None, ADAPTER))
         or agent["model_name"] != f"openai/{MODEL}"
         or agent["extra_allowed_hosts"] != ["api.openai.com"] or not agent["kwargs"]["disable_web_search"]
         or agent["kwargs"]["version"] != VERSION or agent["kwargs"].get("skip_install", False) is not legacy
@@ -135,7 +136,7 @@ def check_job(job):
         ):
             raise ValueError("invalid same-container preflight evidence")
     requests = archive_log(trial)
-    instance = check_requests(requests)
+    instance = check_requests(requests, snapshot.archive() if snapshot else None)
     check_collection(trial, result, requests)
     session = check_session(trial / "agent", result["agent_execution"])
     stats = summary["stats"]
@@ -146,7 +147,7 @@ def check_job(job):
             if a != b and (a is None or b is None or not math.isclose(a, b)):
                 raise ValueError("inconsistent usage or cost")
     missing = not (trial / "artifacts/app/answer.json").exists()
-    grade, diagnosis = check_artifacts(trial, missing_answer=missing)
+    grade, diagnosis = check_artifacts(trial, missing_answer=missing, snapshot=snapshot)
     group = stats["evals"][f"codex__{MODEL}__adhoc"]
     if (read_grade(trial / "verifier") != (grade, diagnosis)
             or result["verifier_result"]["rewards"] != grade

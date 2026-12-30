@@ -52,15 +52,20 @@ def smoke():
     )
 
 
-def run(live=False, smoke_only=False):
+def run(live=False, smoke_only=False, *, on_job=None, snapshot=None):
     import yaml
 
     config = HERE / "job.yaml"
-    check_scope(yaml.safe_load(config.read_text(encoding="utf-8")))
+    checked = yaml.safe_load(config.read_text(encoding="utf-8"))
+    check_scope(checked)
     if smoke_only:
         smoke()
         return 0
-    prepare()
+    if snapshot is not None:
+        from experiments.snapshots import prepare_config
+        config = prepare_config(checked, snapshot, ROOT)
+    else:
+        prepare()
     name = f"t03-codex-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     job = ROOT / "jobs" / name
     if job.exists() or job.is_symlink():
@@ -85,6 +90,8 @@ def run(live=False, smoke_only=False):
         env["CODEX_AUTH_JSON_PATH"] = str(auth)
         if live:
             env["T03_LIVE"] = "1"
+            if on_job:
+                on_job(job)
         result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True)
         key = json.loads(auth.read_bytes()).get("OPENAI_API_KEY")
     if not live:

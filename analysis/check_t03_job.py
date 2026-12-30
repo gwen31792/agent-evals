@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,7 +17,7 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def check_artifacts(trial, *, missing_answer):
+def check_artifacts(trial, *, missing_answer, snapshot=None):
     artifacts = trial / "artifacts"
     app = artifacts / "app"
     manifest = read_json(artifacts / "manifest.json")
@@ -40,8 +41,14 @@ def check_artifacts(trial, *, missing_answer):
 
     # Replay from the host copy. A failed download alone never proves omission.
     with TemporaryDirectory() as output:
+        script = SCORER.with_name("test.sh")
+        if snapshot is not None:
+            # Keep the checked-in scorer, but use this round's independent reference.
+            shutil.copy(SCORER, output)
+            script = Path(shutil.copy(script, output))
+            (Path(output) / "expected.json").write_bytes(snapshot.truth)
         replay = subprocess.run(
-            [SCORER.with_name("test.sh"), app, output],
+            [script, app, output],
             env={**os.environ, "T03_RECEIPT": str(app / "answer.sha256")},
             capture_output=True,
             text=True,

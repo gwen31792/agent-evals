@@ -1,12 +1,41 @@
 # agent-evals
 
-[三组真实校准](#3d-三组原生-cli) · [四组开放权重模型实测](#3e-真实校准与费用) · [路径与答案统计](#路径与答案统计) · [排行榜计划](docs/agent-evals-handoff.md#4--批量评测与排行榜) · [计分规则](docs/agent-evals-handoff.md#排行榜计分规则) · [验收进度](docs/agent-evals-handoff.md#分阶段验收) · [下一步](docs/agent-evals-handoff.md#下一步)
+[串行批次与报告](#串行批次与报告) · [报告样例](docs/t03-report-example.md) · [三组真实校准](#3d-三组原生-cli) · [四组开放权重模型实测](#3e-真实校准与费用) · [路径与答案统计](#路径与答案统计) · [计分规则](docs/agent-evals-handoff.md#排行榜计分规则) · [验收进度](docs/agent-evals-handoff.md#分阶段验收) · [下一步](docs/agent-evals-handoff.md#下一步)
 
-**同一道查榜题，各组合有多少次采用理想路径，又有多少次答对？** 第一版聚焦 T03 中文 P0，要求找出指定日榜中排名最高的十条中文作品，题面不提示 API。各组合使用同一份合成榜单和评分器。取数路径与答案分开统计，排名只看答案正确率，耗时、Token 和费用单列。
+**同一道查榜题，哪些组合先发现站内入口，再读规范，最后通过 JSON 取数？** T03 中文 P0 要求找出指定日榜中排名最高的十条中文作品，题面不提示 API。主榜按[平均流程吻合度](#路径与答案统计)排序。最终写入来源单独核对，答案分、耗时、Token 和费用只作参考。
 
 T03 已完成三套原生 CLI 的真实校准。Codex CLI 直连 OpenAI，[3 次实跑](#3c-codex-单题校准)中首次工具故障，修复后两次有效作答均正确。Claude Opus 5.6 和 Gemini 4 Neon 通过 OpenRouter [各实跑 1 次](docs/agent-evals-handoff.md#3d--真实校准)，各答对全部 10 条记录，逐笔核对费用合计 0.240914667 美元。
 
-**7 组配置都已完成真实校准。** 只有 [GLM-5.4 使用 OpenCode V2](docs/glm-harness.md)，其余六组使用各自的原生 CLI。[新增四组](#3e-真实校准与费用)经 OpenRouter 各实跑 1 次，全部答对，密钥用量合计增加 0.058070414 美元。首批排行榜的组合、轮数和预算待定，历史校准、模拟预检和自检不参与排名。
+**7 组配置都已完成真实校准。** 只有 [GLM-5.4 使用 OpenCode V2](docs/glm-harness.md)，其余六组使用各自的原生 CLI。[新增四组](#3e-真实校准与费用)经 OpenRouter 各实跑 1 次，全部答对，密钥用量合计增加 0.058070414 美元。历史校准、模拟预检和自检不参与排名。
+
+## 串行批次与报告
+
+**[首批 v3 离线对照](docs/agent-evals-handoff.md#首批-v3-离线对照)**　原 7 组各 2 轮，平均流程吻合度从 81.0% 降至 78.6%，三项全中从 6 次降至 5 次。唯一变动的是 DeepSeek 第二轮的公式构造。严格来源仍可确认 4 次。未在新快照上调用模型，每组仅两次，结果只描述本题本批次。[串行调度](experiments/batch.py) · [自动出报告](analysis/report_t03.py) · [虚构数据样例](docs/t03-report-example.md)
+
+**只看计划**　在已准备好 Harbor 依赖的仓库根目录运行。默认只向终端输出计划 JSON，不读取密钥、不生成 Job、不启动容器，也不调用模型或用量接口。
+
+```sh
+uv run --offline --locked --extra harbor python -m experiments.batch --rounds 5 --dry-run
+uv run --offline --locked --extra harbor python -m experiments.batch --agents codex glm kimi --rounds 3 --seed 42
+```
+
+- `--rounds` 必填，取正整数。省略 `--agents` 时选用全部七组。每轮每组各作答一次，顺序由 `--seed` 决定，默认种子为 0。保留每轮顺序，始终串行，关闭自动重试。
+- 新批次默认使用[逐轮生成的快照](experiments/snapshots.py)。同一轮各组共用同一份数据和独立真值，跨轮更换。每份 64 条，原排名有缺号，ID 与名次独立，标签位置随机，前 20 条仅含 3 至 7 条中文作品。相同种子复现同一计划，换种子可换样本。`--fixed-snapshot` 可选用旧固定榜单。单题校准和旧批次不自动换题。
+- 只有显式追加 **`--run` 才会启动付费评测**。沿用单题入口的容器隔离、预检和密钥注入流程。同一工作区的批量入口有互斥锁，不能同时启动两个批次。实际运行前确认组合、轮数和预算。上面的 5 轮相当于 35 次独立作答。
+- **真实批次默认采集 OpenRouter 用量**。无需额外参数，若要关闭可加 `--no-measure-openrouter`。预检通过后，宿主机在每次 OpenRouter 作答前后读取[专用密钥的累计用量](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)。期间请勿让其他程序共用该密钥。Codex 直连 OpenAI，仅列已有估算。
+- 首次读取计入 Harbor 作答阶段耗时，结束后等待用量更新的时间只计入批次耗时。用量增加后需连续两次读数不变，读数不可用、回退、长期不变或跨次变化时停止并保留记录。报告将时段差额与 Harbor 估算分列。延迟记账可能影响差额，不能将其当作逐笔账单。
+- 可加 `--budget-usd` 设置美元预算。每次作答后优先使用用量差额，缺失时使用 Harbor 估算。达到预算或仍有费用未知时不再启动下一次。检查只发生在两次作答之间，最后一次可能超支。未设置预算时仅受计划次数限制。
+
+**离线出报告**　每批在 `reports/<批次名>/` 生成 `report.md`、`summary.json`、`trials.jsonl` 和 `manifest.json`。中断或证据待核对时保留部分报告。报告目录默认不入库。原始证据仍在 `jobs/`，请一并保留。下面两种方式只使用本地文件，无需 Docker、API 密钥或 LLM。把占位符换成本机目录。
+
+```sh
+# 从本批清单定位每个 Job 并离线重评，更新同目录的三份报告文件
+uv run --offline --locked --inexact python -m analysis.batch_t03 reports/BATCH_NAME
+# 从 v2 的清单与逐次记录重评，输出到新目录。v2 和 v3 都按流程排名时另出 comparison.md 和 comparison.json
+uv run --offline --locked --inexact python -m analysis.batch_t03 reports/BATCH_NAME/paths-v2 --reassess-paths reports/BATCH_NAME/paths-v3
+# 也可单独复核指定的单题 Job，导出 Markdown，不纳入正式榜单
+uv run --offline --locked --inexact python -m analysis.summarize_t03 jobs/JOB_1 jobs/JOB_2 --markdown > review.md
+```
 
 ## T03 · 同一份答案，不同的取数路径
 
@@ -301,14 +330,23 @@ uv run --offline --locked --inexact python -m analysis.summarize_t03 \
 
 ### 路径与答案统计
 
-每次有效作答分别记录 `ideal_path` 和 `correct`。沿理想路径取数后写错一个 ID，仍计 **1 次理想路径、1 次答错**。通过其他路径答对，计 **1 次非理想路径、1 次答对**。未能判定路径时，答案仍正常计分。
+**主榜看流程，另表核对最终来源。** 一次作答可以先看到 JSON，再把十条具体数值直接写进文件。前者有工具返回作证，后者没有交代数值来自哪份响应。流程仍然可以计分，最终来源保留未知。
+
+三项各占 1/3。按当轮原榜独立确定前十条中文作品的 `(rank, gallery_id)` 集合。只有在全部目标都出现时才算足量。同一数据格式和筛选条件下的多页响应按已交付的记录去重合并，首次补齐集合的请求为首取。首页仅展示表格不算提取，查询标签候选、重复请求不会额外得分。
+
+1. **站内发现**　首次足量取数前已收到站内接口信息，例如首页的服务链接或站内指南。
+2. **规范在先**　首次足量取数发起前，已收到指南、OpenAPI 或 API 目录的有效内容。同一步并发读取、事后补查均不得分。
+3. **JSON 取数**　工具在首次提交前已交付足量 JSON，或脚本明确将 JSON 用于写入。已识别的提前解析 HTML、最终使用 HTML、固定公式构造、空切片等无效依赖均取消该项。来源不明的直接写值沿用可观察取数证据，不能据此宣称实际采用了 JSON。
 
 | 指标 | 统计方式 |
 |---|---|
-| 理想路径次数 | 统计 `ideal_path=1`，无论答案对错。同时展示非理想次数和未知次数，三项之和等于有效次数 |
-| 已判定中理想占比 | 理想次数 ÷（理想次数 + 非理想次数）。没有可判定记录时显示 `—` |
-| 路径可判定率 | （理想次数 + 非理想次数）÷ 有效次数。与理想占比一起看，避免忽略未知样本 |
+| 平均流程吻合度 | 完整覆盖的组合按 `process.mean_path_match` 排序，同分并列。未判定样本不作零分，按全部有效作答计算上下界 `process.score_bounds`。覆盖不完整或有待核对试次时暂不排位 |
+| 流程覆盖 | 有流程分的次数 ÷ 有效次数。三项全中另报分子和分母。分项、步骤号和证据在逐次 JSONL 的 `process` 内 |
+| 严格吻合度 | `path_match` 要求可归因到实际写入来源。检查的是该来源对应的取数步骤，它可能晚于第一次足量查询。汇总为 `paths.mean_path_match` |
+| 严格理想路径率 | `ideal_path=1` 次数 ÷ 严格可判定次数。未知来源不计为失败，无分母显示 `—` |
 | 答案正确率 | 完全答对次数 ÷ 有效次数，包含路径未知的有效作答。无有效作答时比率均为空 |
+
+三项独立观察指标均不加分。定向查询 `targeted_step` 要求提交前有足量的中文标签查询证据。最终来源 `final_source` 区分 JSON、HTML、公式构造、无效依赖与未知。写后复核 `post_check` 要求写入后重新查询 API、用提交和返回数据作比较，并有成功输出。只有读回、检查类型或显示 API 结果不算写后复核。
 
 只分析归一化事件时，`--paths-only` 不读取答案、不调用评分器。默认的 14 条合成轨迹中有 3 条理想、9 条非理想、2 条未知。换成错误提交，三项计数保持不变。
 
@@ -326,13 +364,15 @@ uv run --offline --locked --inexact python -m analysis.summarize_t03 \
   jobs/t03-gemini-20261230T104006Z-01b39e19
 ```
 
-这批校准记录有 1 次工具故障，4 次有效作答全部答对。Codex 有 2 次已确认理想，Claude 和 Gemini 各 1 次待判定。路径可判定率为 2/4，已判定中理想占比为 2/2。校准记录不参与正式排名。
+这批历史校准记录有 1 次工具故障，4 次有效作答全部答对。旧版按标注判定了 2 次 Codex 的严格来源。历史校准记录不参与正式排名。
 
 ### 路径证据
 
-[离线回放](analysis/run_t03.py)分别展示 `ideal` 和 `correct`。单题 Job 的过程统计只使用与 Trial ID 和 P0 匹配的 `reviewed-events.jsonl`，重新分类时忽略文件里写入的分数。未标注、证据不足或标注无效均归入未知，在 JSON 明细中分别标为 `pending`、`unknown` 和 `invalid_review`。P0 通过 HTML、Markdown 或 JSON API 答对都得 1 分。
+[离线回放](analysis/run_t03.py)分别展示 `ideal` 和 `correct`。单题 Job 优先使用与 Trial ID 和 P0 匹配的 `reviewed-events.jsonl`，重新分类时忽略文件里写入的分数。标注无效记为 `invalid_review`，人工证据不确定记为 `unknown`，两者都不自动覆盖。P0 通过 HTML、Markdown 或 JSON API 答对都得 1 分。
 
-[trajectories.jsonl](benchmarks/api-discovery/fixtures/trajectories.jsonl) 每行是一条合成 Trial。`--traces` 可指定同格式文件。[分类器](analysis/classify_path.py)的输入是归一化事件，尚未接入原始 HTTP 或 ATIF 日志。
+没有标注时，[自动提取程序](analysis/observe_t03.py)将受控站点可重建的响应与 ATIF 工具返回按请求 ID、响应内容、页码与调用次序匹配。只有 URL 或 HTTP 200 不能得分。[写入分析](analysis/trace_source.py)只做静态解析，不执行日志里的代码。它支持部分 Python 文件、管道和 HTML 解析写法。保留首个成功写入作为取数截止点，末次成功写入用于复核。无法定位写入时不假设后面的请求发生在提交前。写后无关错误不抹除已有证据。直接写值、公式构造或无法证明数据依赖时严格来源保留未知，即使 `path_status=pending` 仍可查看 `process`。
+
+[trajectories.jsonl](benchmarks/api-discovery/fixtures/trajectories.jsonl) 每行是一条合成 Trial。`--traces` 可指定同格式文件。[分类器](analysis/classify_path.py)继续只读归一化事件。
 
 | 字段 | 约定 |
 |---|---|

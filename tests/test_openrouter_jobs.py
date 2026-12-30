@@ -153,12 +153,19 @@ class EvidenceTests(unittest.TestCase):
             ])
         return native
 
-    def fixture(self, profile):
+    def fixture(self, profile, pin=None):
         from harbor.agents.factory import AgentFactory
         from harbor.models.agent.context import AgentContext
         from harbor.models.job.config import JobConfig
 
         config = profile.load_job()
+        if pin is not None:
+            import yaml
+            from experiments.snapshots import prepare_config
+
+            staging = Path(self.enterContext(TemporaryDirectory()))
+            config = yaml.safe_load(prepare_config(config, pin, staging).read_bytes())
+            task_dir = staging / config["tasks"][0]["path"]
         job = JobConfig.model_validate(config)
         version = job.agents[0].kwargs["version"]
         model = job.agents[0].model_name.removeprefix("openrouter/")
@@ -201,10 +208,16 @@ class EvidenceTests(unittest.TestCase):
         artifacts = self.trial / "artifacts"
         app = artifacts / "app"
         app.mkdir(parents=True)
-        shutil.copy(FIXTURES / "answers/correct.json", app / "answer.json")
+        answer = task_dir / "tests/expected.json" if pin else FIXTURES / "answers/correct.json"
+        shutil.copy(answer, app / "answer.json")
         subprocess.run(["sh", "-c", COLLECT], cwd=app, check=True)
-        verify(app, self.trial / "verifier").check_returncode()
-        site = Archive((FIXTURES / "toplist.json").read_bytes())
+        if pin:
+            subprocess.run([task_dir / "tests/test.sh", app, self.trial / "verifier"], check=True,
+                           env={**os.environ, "T03_RECEIPT": str(app / "answer.sha256")})
+            site = Archive((task_dir / "environment/archive/toplist.json").read_bytes())
+        else:
+            verify(app, self.trial / "verifier").check_returncode()
+            site = Archive((FIXTURES / "toplist.json").read_bytes())
         status, media, body, _ = site.render("/healthz", {})
         (artifacts / "archive").mkdir()
         lines(artifacts / "archive/requests.jsonl", [{
@@ -232,11 +245,69 @@ class EvidenceTests(unittest.TestCase):
             check_job(self.job)
         return native, original
 
+    def test_batch_regrades_real_layout_without_live_calls(self):
+        from analysis import batch_t03, report_t03
+        from experiments import batch
+
+        self.fixture(KIMI)
+        root = Path(self.enterContext(TemporaryDirectory()))
+        job = root / "t03-kimi-20260101T000000Z-12345678"
+        self.enterContext(patch.object(batch_t03, "JOBS", root))
+        self.enterContext(patch("builtins.print"))
+
+        def synthetic_job(name, on_job, meter, snapshot):
+            self.assertEqual(name, "kimi")
+            self.assertIsNone(meter)
+            on_job(job)
+            shutil.copytree(self.job, job)
+            return 0
+
+        manifest = batch.plan(["kimi"], 1, 1, measure=False, fixed=True)
+        directory = root / "report"
+        self.assertEqual(batch.execute(manifest, directory, synthetic_job), 0)
+        row, = batch_t03.replay(manifest)
+        self.assertEqual((row["status"], row["correct"], row["path_match"]), ("valid", 1, None))
+        self.assertEqual(row["agent_seconds"], 4)
+        self.assertEqual(row["trial_seconds"], 7)
+        original = {p.name: p.read_bytes() for p in directory.iterdir()}
+        report_t03.write_report(directory, manifest, [row])
+        self.assertEqual({p.name: p.read_bytes() for p in directory.iterdir()}, original)
+        attempt, = manifest["attempts"]
+        result_path = job / "trial/result.json"
+        result = read_json(result_path)
+        write_json(result_path, result | {"exception_info": {"exception_type": "VerifierTimeoutError"}})
+        excluded = batch_t03.audit_attempt(attempt, manifest["agents"]["kimi"])
+        self.assertEqual((excluded["status"], excluded["correct"]), ("excluded", 1))
+        write_json(result_path, result | {"id": "wrong-id"})
+        with self.assertRaisesRegex(ValueError, "trial_id"):
+            batch_t03.replay(manifest)
+
     def test_deepseek_requires_completed_session(self):
         native, original = self.verify_routed_fixture(DEEPSEEK)
         native.write_text(original.replace("completed", "cancelled"))
         with self.assertRaisesRegex(ValueError, "DeepSeek session"):
             check_job(self.job)
+
+    def test_round_specific_harbor_job_offline_without_staged_files(self):
+        from analysis import batch_t03
+        from experiments import batch
+
+        manifest = batch.plan(["kimi"], 1, 10, measure=False)
+        self.fixture(KIMI, manifest["snapshots"][0])
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(batch_t03, "JOBS", root))
+        self.enterContext(patch("builtins.print"))
+
+        def simulate(name, on_job, meter, snapshot):
+            self.assertEqual(snapshot, manifest["snapshots"][0])
+            dest = root / "t03-kimi-20260101T000000Z-abcdef12"
+            on_job(dest)
+            shutil.copytree(self.job, dest)
+            return 0
+
+        self.assertEqual(batch.execute(manifest, root / "report", simulate), 0)
+        row, = batch_t03.replay(manifest)
+        self.assertEqual((row["correct"], row["snapshot_sha256"]), (1, manifest["snapshots"][0]["sha256"]))
 
     def test_kimi_wire_request_must_match_model(self):
         native, original = self.verify_routed_fixture(KIMI)

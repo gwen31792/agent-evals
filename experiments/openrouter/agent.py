@@ -1,5 +1,6 @@
 """Keep Harbor's native installers, agent loops and ATIF converters."""
 
+import asyncio
 import json
 import os
 import shlex
@@ -117,9 +118,14 @@ class CheckedRouter:
         report.update(answer_container=checked[1], base_url=self.profile.base_url)
         self._report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         path = Path(os.environ["T03_AUTH_PATH"])
+        key = native.local_key("OPENROUTER_API_KEY")
+        if os.environ.get("T03_MEASURE_USAGE") == "1":
+            from .usage import begin
+
+            await asyncio.to_thread(begin, path.with_name("usage"), key)
         with path.open("xb") as out:
             os.fchmod(out.fileno(), 0o600)
-            out.write(native.local_key("OPENROUTER_API_KEY").encode("ascii"))
+            out.write(key.encode("ascii"))
         remote = f"/tmp/t03-token-{uuid.uuid4().hex}"
         await environment.upload_file(path, remote)
         try:

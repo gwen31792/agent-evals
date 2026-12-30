@@ -28,10 +28,11 @@ class Harness:
 
         return prepare_task(destination or self.destination, HOST)
 
-    def run(self, live=False, smoke_only=False):
+    def run(self, live=False, smoke_only=False, *, on_job=None, meter=None, snapshot=None):
         from .run import launch
 
-        return launch(self, self.prepare, live=live, smoke_only=smoke_only)
+        return launch(self, self.prepare, live=live, smoke_only=smoke_only, on_job=on_job, meter=meter,
+                      snapshot=snapshot)
 
     @property
     def job_path(self):

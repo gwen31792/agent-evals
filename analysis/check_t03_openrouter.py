@@ -8,6 +8,7 @@ from pathlib import Path
 from experiments.native import ROOT
 from experiments.openrouter.profiles import CLAUDE, DEEPSEEK, GEMINI, GLM, KIMI, PROFILES, QWEN
 from experiments.pilot.prepare import ORIGIN
+from experiments.snapshots import for_task
 from .check_t03_http import (
     archive_log, check_agent_requests, check_collection, log_lines, read_lines, single_trial, timestamp,
 )
@@ -205,6 +206,7 @@ def check_job(job, profile=None):
     lock, locked = read_json(job / "lock.json"), read_json(trial / "lock.json")
     # Historical checks use the saved pins, even if a checked-in Job has since changed.
     expected = locked["agent"]
+    snapshot = for_task(config["task"]["path"], profile.destination.relative_to(ROOT).as_posix())
     profile.check_agent(expected)
     profile.check_agent(config["agent"])
     model = expected["model_name"].removeprefix("openrouter/")
@@ -213,7 +215,6 @@ def check_job(job, profile=None):
         raise ValueError("agent configuration differs from the trial lock")
     if (
         lock["trials"] != [locked] or lock["retry"]["max_retries"] or lock["n_concurrent_trials"] != 1
-        or config["task"]["path"] != profile.destination.relative_to(ROOT).as_posix()
         or locked["task"]["path"] != config["task"]["path"] or locked["task"]["name"] != TASK.name
         or not re.fullmatch("sha256:[a-f0-9]{64}", locked["task"]["digest"])
         or (info["name"], info["version"]) != (profile.harness, version)
@@ -232,11 +233,11 @@ def check_job(job, profile=None):
     ):
         raise ValueError("invalid same-container preflight evidence")
     requests = archive_log(trial)
-    instance = check_agent_requests(requests)
+    instance = check_agent_requests(requests, snapshot.archive() if snapshot else None)
     check_collection(trial, result, requests)
     session = check_session(trial / "agent", profile, model, version)
     missing = not (trial / "artifacts/app/answer.json").exists()
-    grade, diagnosis = check_artifacts(trial, missing_answer=missing)
+    grade, diagnosis = check_artifacts(trial, missing_answer=missing, snapshot=snapshot)
     group = summary["stats"]["evals"][f"{profile.harness}__{model}__adhoc"]
     if (read_grade(trial / "verifier") != (grade, diagnosis)
             or result["verifier_result"]["rewards"] != grade

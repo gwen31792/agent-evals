@@ -55,9 +55,9 @@ def check_http(requests, receipts):
     return {"instance": instance, "snapshot_sha256": archive.sha256, "client_requests": len(receipts)}
 
 
-def check_agent_requests(requests):
+def check_agent_requests(requests, archive=None):
     """Check the control probe and site, without assuming the Oracle's request order."""
-    archive = Archive((FIXTURES / "toplist.json").read_bytes())
+    archive = archive or Archive((FIXTURES / "toplist.json").read_bytes())
     if not requests or (requests[0]["method"], requests[0]["path"], requests[0]["status"]) != (
         "GET", "/healthz", 200,
     ):
