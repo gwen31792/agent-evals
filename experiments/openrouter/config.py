@@ -21,6 +21,17 @@ class Harness:
     base_url: str
     protocol: str
     token_env: str
+    disable_web: bool = False
+
+    def prepare(self, destination=None):
+        from experiments.native import prepare_task
+
+        return prepare_task(destination or self.destination, HOST)
+
+    def run(self, live=False, smoke_only=False):
+        from .run import launch
+
+        return launch(self, self.prepare, live=live, smoke_only=smoke_only)
 
     @property
     def job_path(self):
@@ -34,22 +45,27 @@ class Harness:
         """Check both static YAML and saved Harbor records without loading credentials."""
         kwargs = agent.get("kwargs", {})
         env = agent.get("env", {})
+        version = kwargs.get("version")
+        pin = {"opencode": r"2\.\d+\.\d+", "dsh": r"\d+\.\d+\.\d+(?:-rc\.\d+)?"}.get(
+            self.executable, r"\d+\.\d+\.\d+",
+        )
+        expected_kwargs = {"version": version}
+        if self.disable_web:
+            expected_kwargs["disable_web_search"] = True
+        expected_env = ({"AGY_LLM_GATEWAY_URL": self.base_url, "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai"}
+                        if self.executable == "agy" else {})
         if (
             agent.get("name") or agent.get("skip_model_parsing")
             or agent.get("import_path") != f"experiments.{self.here.name}.agent:{self.adapter}"
             or not re.fullmatch(f"openrouter/{self.vendor}/[a-z0-9.-]+", agent.get("model_name", ""))
             or agent.get("base_url") != self.base_url or agent.get("model_api_format") != self.protocol
             or agent.get("model_api_key_name") != "OPENROUTER_API_KEY"
-            or agent.get("extra_allowed_hosts") != [HOST] or agent.get("override_setup_timeout_sec") != 600
-            or not re.fullmatch(r"\d+\.\d+\.\d+", str(kwargs.get("version")))
-            or kwargs.get("skip_install") or kwargs.get("fallback_model")
+            or agent.get("extra_allowed_hosts") != [HOST]
+            or agent.get("override_setup_timeout_sec") != 600
+            or not isinstance(version, str) or not re.fullmatch(pin, version)
+            or kwargs != expected_kwargs or env != expected_env
         ):
             raise ValueError(f"unexpected {self.harness} adapter, model, route or version")
-        if self.executable == "claude":
-            if env or kwargs.get("disable_web_search") is not True:
-                raise ValueError("unexpected Claude Code environment or web tools")
-        elif env != {"AGY_LLM_GATEWAY_URL": self.base_url, "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai"}:
-            raise ValueError("unexpected Antigravity gateway")
 
     def check_scope(self, job):
         if (

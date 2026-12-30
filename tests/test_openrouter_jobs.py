@@ -10,11 +10,10 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from analysis.check_t03_job import TASK, read_json
-from analysis.check_t03_openrouter import check_job, matches_prompt
+from analysis.check_t03_openrouter import check_job, check_kimi_models, matches_prompt
 from analysis.run_t03 import FIXTURES
 from experiments.native import harbor_env
-from experiments.claude.prepare import HARNESS as CLAUDE
-from experiments.gemini.prepare import HARNESS as GEMINI
+from experiments.openrouter.profiles import CLAUDE, DEEPSEEK, GEMINI, GLM, KIMI, QWEN
 from experiments.openrouter.config import PLACEHOLDER
 from experiments.pilot.archive import Archive, digest
 from experiments.pilot.prepare import ORIGIN
@@ -35,6 +34,25 @@ def agy_message(prompt, model):
 
 
 class PromptTests(unittest.TestCase):
+    def test_kimi_environment_alias_needs_bound_step_and_reply_models(self):
+        alias = "__kimi_env_model__"
+        model = "moonshotai/kimi-k3.1-pro"
+        selected = {"provider": "openai", "model": model}
+        other = selected | {"model": "moonshotai/other"}
+        bound = {"type": "profile.bind", "agentId": "main", "modelAlias": alias}
+        usage = {"type": "usage.record", "agentId": "main", "model": alias}
+        end = {"type": "turn.ended", "agentId": "main", "reason": "completed",
+               "modelSteps": [selected], "replyModel": selected}
+        check_kimi_models([bound, usage, end], {model})
+        for invalid in (
+            [usage, end], [bound, usage, usage, end], [bound, usage, end | {"modelSteps": []}],
+            [bound, usage, end | {"replyModel": other}], [bound, usage, end | {"modelSteps": [other]}],
+            [bound, usage, end | {"replyModel": None}], [bound, usage, end | {"reason": "cancelled"}],
+            [bound, usage, {"type": "llm.request", "model": alias}, end],
+        ):
+            with self.subTest(rows=invalid), self.assertRaises(ValueError):
+                check_kimi_models(invalid, {model})
+
     def test_only_the_known_gemini_envelope_may_wrap_the_exact_task(self):
         model, prompt = "google/gemini-4-neon", "T03\n"
         message = agy_message(prompt, model)
@@ -72,6 +90,52 @@ class EvidenceTests(unittest.TestCase):
             ])
             lines(self.logs / "claude-code.txt", [{"type": "result", "subtype": "success", "is_error": False,
                                                    "session_id": "session"}])
+        elif profile == DEEPSEEK:
+            native = self.logs / "dsh-events.jsonl"
+            lines(native, [
+                {"type": "session", "sessionId": "test", "model": model},
+                {"type": "status", "phase": "step_start"},
+                {"type": "tool_call", "callId": "tool-1", "tool": "bash", "input": {"command": "echo ok"}},
+                {"type": "tool_result", "callId": "tool-1", "result": "ok"},
+                {"type": "status", "phase": "step_end"},
+                {"type": "final", "sessionId": "test", "reason": {"kind": "completed"}},
+            ])
+        elif profile == KIMI:
+            native = self.logs / ".kimi-code/sessions/work/session_test/agents/main/wire.jsonl"
+            native.parent.mkdir(parents=True)
+            lines(native, [
+                {"type": "turn.prompt", "input": [{"text": self.prompt}]},
+                {"type": "context.append_loop_event", "event": {"type": "step.begin"}},
+                {"type": "llm.request", "model": model},
+                {"type": "context.append_loop_event", "event": {"type": "tool.call", "toolCallId": "tool-1",
+                                                                 "name": "Shell", "args": {"command": "echo ok"}}},
+                {"type": "context.append_loop_event", "event": {"type": "tool.result", "toolCallId": "tool-1",
+                                                                 "result": {"output": "ok"}}},
+                {"type": "context.append_loop_event", "event": {"type": "step.end"}},
+                {"type": "turn.ended"},
+            ])
+        elif profile == QWEN:
+            native = self.logs / "qwen-sessions/work/chats/test.jsonl"
+            native.parent.mkdir(parents=True)
+            common = {"sessionId": "test", "version": version, "model": model}
+            tool = {"id": "tool-1", "name": "run_shell_command", "args": {"command": "echo ok"}}
+            output = {"id": "tool-1", "response": {"output": "ok"}}
+            lines(native, [
+                common | {"type": "user", "message": {"parts": [{"text": self.prompt}]}},
+                common | {"type": "assistant", "message": {"parts": [{"functionCall": tool}]}},
+                common | {"type": "tool_result", "message": {"parts": [{"functionResponse": output}]}},
+            ])
+        elif profile == GLM:
+            native = self.logs / "opencode-v2.txt"
+            common = {"sessionID": "ses_test", "timestamp": 1700000000000}
+            tool = {"type": "tool", "partID": "part-1", "sessionID": "ses_test", "id": "tool-1", "tool": "shell",
+                    "state": {"status": "completed", "input": {"command": "echo ok"}, "output": "ok"}}
+            lines(native, [
+                common | {"type": "step_start", "part": {"type": "step-start"}},
+                common | {"type": "tool_use", "part": tool},
+                common | {"type": "step_finish", "part": {"tokens": {"input": 8, "output": 4}}},
+                common | {"type": "text", "part": {"type": "text", "text": "done"}},
+            ])
         else:
             native = self.logs / "sessions/brain/session/.system_generated/logs/transcript_full.jsonl"
             native.parent.mkdir(parents=True)
@@ -101,6 +165,10 @@ class EvidenceTests(unittest.TestCase):
         native = self.native(profile, model, version)
         agent = AgentFactory.create_agent_from_config(job.agents[0], logs_dir=self.logs)
         agent.session_id = "trial__agent"
+        if profile == DEEPSEEK:
+            agent._last_instruction = self.prompt
+        if profile == GLM:
+            agent._instruction = self.prompt
         context = AgentContext()
         agent.populate_context_post_run(context)
         self.assertTrue((self.logs / "trajectory.json").is_file())
@@ -150,6 +218,51 @@ class EvidenceTests(unittest.TestCase):
         ] + [{"service": "archive", "source": "/tmp/requests.jsonl", "destination": "artifacts/archive/requests.jsonl",
               "type": "file", "status": "ok"}])
         return native
+
+    def verify_routed_fixture(self, profile):
+        from analysis.summarize_t03 import read_trial
+
+        native = self.fixture(profile)
+        report = check_job(self.job)
+        self.assertEqual((report["correct"], report["tool_calls"], report["harness"]), (1, 1, profile.harness))
+        self.assertEqual(read_trial(self.job)["model"], report["model"])
+        original = native.read_text()
+        native.write_text(original.replace("tool-1", "unrelated-call"))
+        with self.assertRaisesRegex(ValueError, "native tool calls"):
+            check_job(self.job)
+        return native, original
+
+    def test_deepseek_requires_completed_session(self):
+        native, original = self.verify_routed_fixture(DEEPSEEK)
+        native.write_text(original.replace("completed", "cancelled"))
+        with self.assertRaisesRegex(ValueError, "DeepSeek session"):
+            check_job(self.job)
+
+    def test_kimi_wire_request_must_match_model(self):
+        native, original = self.verify_routed_fixture(KIMI)
+        native.write_text(original.replace("moonshotai/kimi-k3.1-pro", "moonshotai/other"))
+        with self.assertRaisesRegex(ValueError, "fallback"):
+            check_job(self.job)
+
+    def test_qwen_code_atif_name_and_session(self):
+        native, original = self.verify_routed_fixture(QWEN)
+        native.write_text(original.replace('"test"', '"other"'))
+        with self.assertRaisesRegex(ValueError, "Qwen Code session"):
+            check_job(self.job)
+
+    def test_opencode_v2_rejects_mixed_sessions_missing_results_and_errors(self):
+        native, original = self.verify_routed_fixture(GLM)
+        native.write_text(original)
+        self.assertEqual(check_job(self.job)["harness"], "opencode-v2")
+        for changed, reason in (
+            (original.replace("ses_test", "wrong", 1), "session"),
+            (original.replace('"output": "ok"', '"output": null'), "incomplete native tool"),
+            (original + '{"type":"error"}\n', "session"),
+        ):
+            self.assertNotEqual(original, changed)
+            native.write_text(changed)
+            with self.assertRaisesRegex(ValueError, reason):
+                check_job(self.job)
 
     def test_claude_replay_and_hidden_fallback(self):
         native = self.fixture(CLAUDE)

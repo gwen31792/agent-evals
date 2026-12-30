@@ -2,11 +2,10 @@
 
 import argparse
 
-from experiments.claude import run as claude
 from experiments.codex import run as codex
-from experiments.gemini import run as gemini
+from experiments.openrouter.profiles import PROFILES
 
-AGENTS = {"codex": codex, "claude": claude, "gemini": gemini}
+AGENTS = {"codex": codex, **PROFILES}
 
 
 def run(name, *, live=False, smoke_only=False):

@@ -5,9 +5,8 @@ import json
 import re
 from pathlib import Path
 
-from experiments.claude.prepare import HARNESS as CLAUDE
-from experiments.gemini.prepare import HARNESS as GEMINI
 from experiments.native import ROOT
+from experiments.openrouter.profiles import CLAUDE, DEEPSEEK, GEMINI, GLM, KIMI, PROFILES, QWEN
 from experiments.pilot.prepare import ORIGIN
 from .check_t03_http import (
     archive_log, check_agent_requests, check_collection, log_lines, read_lines, single_trial, timestamp,
@@ -36,6 +35,98 @@ def matches_prompt(message, prompt, profile, model):
             and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", message[len(prefix):-len(suffix)]) is not None)
 
 
+def check_kimi_models(rows, models):
+    """Kimi Code 2.9.1 records an env alias for usage and real IDs at turn end."""
+    alias = "__kimi_env_model__"
+    usage = [r for r in rows if r.get("type") == "usage.record"]
+    end, = [r for r in rows if r.get("type") == "turn.ended"]
+    steps = end.get("modelSteps", [])
+    reply = end.get("replyModel")
+    if any(r.get("model") == alias for r in usage):
+        bound = [r.get("modelAlias") for r in rows if r.get("type") == "profile.bind"
+                 and r.get("agentId") == "main"]
+        if (bound != [alias] or end.get("reason") != "completed" or end.get("agentId") != "main"
+                or not reply or not isinstance(steps, list) or len(steps) != len(usage)
+                or any(r.get("agentId") != "main" for r in usage)):
+            raise ValueError("incomplete Kimi model binding")
+    # 'openai' here names the OpenAI-compatible client, not the upstream.
+    if not isinstance(steps, list):
+        raise ValueError("invalid Kimi model steps")
+    reported = steps if reply is None else [*steps, reply]
+    if any(not isinstance(m, dict) or m.get("provider") != "openai" or m.get("model") not in models
+           for m in reported):
+        raise ValueError("unexpected Kimi model or fallback")
+    for row in rows:
+        if row.get("type") == "usage.record" and row.get("model") == alias:
+            continue
+        if row.get("model") and row["model"] not in models:
+            raise ValueError("unexpected Kimi model or fallback")
+
+
+def native_tools(agent, profile, models, version, session, prompt):
+    """Read independent native session and tool evidence without importing Harbor."""
+    if profile == DEEPSEEK:
+        # DSH's event log does not echo the instruction. Harbor adds it to the ATIF.
+        rows = [json.loads(line) for line in log_lines(agent / "dsh-events.jsonl")
+                if line.lstrip().startswith("{")]
+        final, = [r for r in rows if r.get("type") == "final"]
+        if ({r["sessionId"] for r in rows if r.get("sessionId")} != {session}
+                or final["reason"]["kind"] != "completed"):
+            raise ValueError("incomplete or mismatched DeepSeek session")
+        calls = [(r.get("callId") or r.get("id"), r.get("tool") or r.get("name"))
+                 for r in rows if r.get("type") == "tool_call"]
+        results = [r.get("callId") or r.get("id") for r in rows if r.get("type") == "tool_result"]
+    elif profile == KIMI:
+        wire, = (agent / ".kimi-code").glob("sessions/*/session_*/agents/main/wire.jsonl")
+        rows = read_lines(wire)
+        users = ["".join(p.get("text", "") for p in r["input"]) for r in rows if r["type"] == "turn.prompt"]
+        if (wire.parents[2].name != session or len(users) != 1 or users[0].strip() != prompt.strip()
+                or not any(r["type"] == "turn.ended" for r in rows)):
+            raise ValueError("incomplete or mismatched Kimi Code session")
+        events = [r["event"] for r in rows if r["type"] == "context.append_loop_event"]
+        calls = [(e["toolCallId"], e["name"]) for e in events if e["type"] == "tool.call"]
+        results = [e["toolCallId"] for e in events if e["type"] == "tool.result"]
+    elif profile == QWEN:
+        native, = (agent / "qwen-sessions").glob("**/chats/*.jsonl")
+        rows = read_lines(native)
+        if ({r["sessionId"] for r in rows if r.get("sessionId")} != {session}
+                or {r["version"] for r in rows if r.get("version")} != {version}):
+            raise ValueError("mismatched Qwen Code session or version")
+        users = ["\n".join(p["text"] for p in r["message"]["parts"] if p.get("text"))
+                 for r in rows if r.get("type") == "user" and isinstance(r.get("message"), dict)]
+        if len(users) != 1 or users[0].strip() != prompt.strip():
+            raise ValueError("mismatched Qwen Code prompt")
+        parts = [p for r in rows if isinstance(r.get("message"), dict) for p in r["message"].get("parts", [])]
+        calls = [(p["functionCall"]["id"], p["functionCall"]["name"]) for p in parts if p.get("functionCall")]
+        results = [p["functionResponse"]["id"] for p in parts if p.get("functionResponse")]
+    elif profile == GLM:
+        # Harbor tees both streams into this file. Only stdout JSON events
+        # describe the session. V2 may omit the user turn or final step_finish.
+        rows = [json.loads(line) for line in log_lines(agent / "opencode-v2.txt")
+                if line.lstrip().startswith("{")]
+        if (not rows or not session or session == "unknown"
+                or any(r.get("sessionID") != session or r.get("type") == "error"
+                       or r.get("part", {}).get("sessionID", session) != session for r in rows)):
+            raise ValueError("failed or mismatched OpenCode V2 session")
+        users = ["\n".join(p["text"] for p in r["parts"] if p.get("type") == "text" and p.get("text"))
+                 for r in rows if r.get("type") == "user"]
+        if users and (len(users) != 1 or users[0].strip() != prompt.strip()):
+            raise ValueError("mismatched OpenCode V2 prompt")
+        tools = [r["part"] for r in rows if r.get("type") == "tool_use"]
+        calls = [(p.get("callID", p.get("id")), p["tool"]) for p in tools]
+        results = [call_id for (call_id, _), part in zip(calls, tools) if call_id and part["type"] == "tool"
+                   and (part["state"].get("output") is not None or part["state"].get("error") is not None)]
+    else:
+        raise ValueError("unsupported OpenRouter harness")
+    if profile == KIMI:
+        check_kimi_models(rows, models)
+    elif any(r.get("model") and r["model"] not in models for r in rows):
+        raise ValueError("unexpected native model or fallback")
+    if sorted(results) != sorted(call_id for call_id, _ in calls):
+        raise ValueError("incomplete native tool evidence")
+    return calls
+
+
 def check_session(agent, profile, model, version):
     trajectory = read_json(agent / "trajectory.json")
     info, steps = trajectory["agent"], trajectory["steps"]
@@ -43,7 +134,8 @@ def check_session(agent, profile, model, version):
     models = {model, f"openrouter/{model}"}
     if (
         not trajectory["schema_version"].startswith("ATIF-v1.") or not trajectory["session_id"]
-        or (info["name"], info["version"]) != (profile.harness, version)
+        # Harbor 0.32 registers qwen-coder but emits qwen-code in ATIF.
+        or (info["name"], info["version"]) != ("qwen-code" if profile == QWEN else profile.harness, version)
         or info["model_name"] not in models
         or not any(s["source"] == "user" and matches_prompt(s["message"], prompt, profile, model) for s in steps)
         or not any(s["source"] == "agent" for s in steps)
@@ -71,7 +163,7 @@ def check_session(agent, profile, model, version):
             raise ValueError("unexpected Claude model or fallback")
         native_calls = [(b["id"], b["name"]) for m in messages if isinstance(m["content"], list)
                         for b in m["content"] if b["type"] == "tool_use"]
-    else:
+    elif profile == GEMINI:
         rows = read_lines(agent / "antigravity-stream.jsonl")
         result, = [row["result"] for row in rows if row.get("event") == "result"]
         session = result["conversation_id"]
@@ -97,6 +189,9 @@ def check_session(agent, profile, model, version):
             raise ValueError("unexpected Antigravity model or fallback")
         native_calls = [(f"antigravity-{idx}-{i}", c["name"]) for idx, plan in plans.items()
                         for i, c in enumerate(plan.get("tool_calls") or [])]
+    else:
+        session = trajectory["session_id"]
+        native_calls = native_tools(agent, profile, models, version, session, prompt)
     if sorted(native_calls) != sorted(calls):
         raise ValueError("native tool calls disagree with ATIF")
     return {"session_id": session, "atif": trajectory["schema_version"], "tool_calls": len(calls)}
@@ -106,7 +201,7 @@ def check_job(job, profile=None):
     summary, trial, result = single_trial(job)
     info, config = result["agent_info"], result["config"]
     if profile is None:
-        profile, = [p for p in (CLAUDE, GEMINI) if p.harness == info["name"]]
+        profile, = [p for p in PROFILES.values() if p.harness == info["name"]]
     lock, locked = read_json(job / "lock.json"), read_json(trial / "lock.json")
     # Historical checks use the saved pins, even if a checked-in Job has since changed.
     expected = locked["agent"]

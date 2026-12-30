@@ -31,6 +31,7 @@ async def identity(environment):
         test "$PWD" = /app && test -z "$(ls -A /app)" &&
         test -z "$OPENAI_API_KEY$OPENROUTER_API_KEY$ANTHROPIC_API_KEY$ANTHROPIC_AUTH_TOKEN" &&
         test -z "$GEMINI_API_KEY$GOOGLE_API_KEY$AGY_LLM_GATEWAY_API_KEY" &&
+        test -z "$DSH_HARBOR_API_KEY$DEEPSEEK_API_KEY$KIMI_MODEL_API_KEY$QWEN_API_KEY$OPENCODE_API_KEY" &&
         readlink /proc/self/ns/mnt
     """)
 
@@ -51,10 +52,14 @@ class CheckedRouter:
             or connection.model_api_format != p.protocol or connection.api_key != PLACEHOLDER
             or connection.api_key_destination_name != p.token_env
             or self._extra_env != expected.get("env", {})
-            or (p.executable == "claude" and (self.options.fallback_model or not self.options.disable_web_search))
+            or (p.disable_web and not self.options.disable_web_search)
+            or (p.executable == "claude" and self.options.fallback_model)
         ):
             raise RuntimeError("unexpected harness, model, gateway or authentication settings")
         return connection.model_id
+
+    def probe_config(self):
+        return None
 
     async def setup(self, environment):
         self._checked = None
@@ -71,9 +76,13 @@ class CheckedRouter:
         # The isolated Python interpreter cannot import the host checkout.
         # Send only the common loopback server and the selected CLI's fixture.
         script = Path(__file__).with_name("smoke.py").read_text(encoding="utf-8")
-        script += "\n" + (p.here / "smoke.py").read_text(encoding="utf-8")
+        fixture = p.here / "smoke.py" if p.executable in ("claude", "agy") else Path(__file__).with_name("chat.py")
+        script += "\n" + fixture.read_text(encoding="utf-8")
+        script += f"\nPROBE_CONFIG = {self.probe_config()!r}\n"
         script += "\nmain(*sys.argv[1:], ENDPOINT, CALL_ID, respond, configure)\n"
         command = shlex.join(["python3", "-I", "-c", script, p.executable, model])
+        if p.executable in ("dsh", "qwen", "kimi"):
+            command = '. "$HOME/.nvm/nvm.sh" && export PATH="$HOME/.local/bin:$PATH" && ' + command
         output = await execute(environment, command, 90)
         if output != f"PASS: {model} -> curl -> file -> Python -> tool output":
             raise RuntimeError("native tool probe did not confirm delivery")

@@ -1,6 +1,6 @@
 # agent-evals 实施计划 · T03 模型与 Harness 排行榜
 
-**当前进度（2026-12-30）**　T03 已通过 [2B Harbor 基线](#docker-验收记录)、[3A 独立 Docker 自检](#受控站点验收记录)、[3B Harbor 受控站点联测](#3b--受控站点的-harbor-联测)和 [3C 同容器真实验证](#3c--同容器真实验证)。[3D 真实校准](#3d--真实校准)已完成，Claude 和 Gemini 各实跑一次，均答对。Codex [首次工具故障](#3c--首次试跑记录)和[修复后补跑](#3c--修复后补跑)的记录继续保留。
+**当前进度（2026-12-30）**　T03 已通过 [2B Harbor 基线](#docker-验收记录)、[3A 独立 Docker 自检](#受控站点验收记录)、[3B Harbor 受控站点联测](#3b--受控站点的-harbor-联测)和 [3C 同容器真实验证](#3c--同容器真实验证)。[3D 真实校准](#3d--真实校准)已完成，Claude 和 Gemini 各实跑一次，均答对。Codex [首次工具故障](#3c--首次试跑记录)和[修复后补跑](#3c--修复后补跑)的记录继续保留。[3E](#3e--开放权重模型预检) 新增四组 CLI 已完成[真实校准与对账](#3e--真实校准与对账)，各实跑一次且全部答对。只有 [GLM-5.4 使用 OpenCode V2](glm-harness.md)，其他六组保留原生 CLI。
 
 [离线复现](../README.md#离线复现) · [分阶段验收](#分阶段验收) · [下一步](#下一步) · [排行榜计划](#4--批量评测与排行榜) · [计分规则](#排行榜计分规则) · [新对话启动提示词](#新对话启动提示词)
 
@@ -20,6 +20,7 @@
 | 3B · 受控站点的 Harbor 联测 | 已完成 | 单题 Oracle 得 1 分。已核对共享隔离网络、停止作答容器后的站点日志、4 份收据、独立评分和离线重评 |
 | 3C · 真实模型单题校准 | **已完成** | Codex CLI × gpt-6.3-astra 实跑 3 次，基础设施故障 1 次，有效作答 2 次。已确认新流程在同一作答容器内安装一次、预检一次、真实作答一次，原生记录、ATIF、HTTP 和独立评分一致 |
 | 3D · 三组原生 CLI | **已完成** | Claude Code × Claude Opus 5.6、Antigravity CLI × Gemini 4 Neon 各运行 1 个真实 Trial，独立评分和本地重评均为 1。已逐笔核对 10 次模型请求，修复 Gemini 题面复核错误后只重读原 Job |
+| 3E · 开放权重模型 | **四组真实校准通过** | DeepSeek Harness、Kimi Code、Qwen Code、OpenCode V2 通过 OpenRouter 各实跑 1 次，4 份答案复核通过。密钥用量增加 0.058070414 美元，部分费用可逐笔核对 |
 | 4 · 批量评测与排行榜 | **已支持离线分项统计，批量运行与排名待实施** | 固定 T03 中文 P0、快照和评分器，按轮重复运行各组合。输出按正确率排序的榜单和可按 Trial ID 复核的明细，列出异常、耗时、Token 和费用 |
 | 5 · 复现与原因分析 | **暂缓** | 保留原有复核能力。跨模型与 Harness 的交叉对照、站点消融、工具返回值对照和保留题实验暂不安排 |
 
@@ -262,13 +263,70 @@ uv run --offline --locked python -m analysis.check_t03_http jobs/t03-http-202612
 
 **Gemini 复核修复**　Harbor 已完成评分，外层启动器在复核时因 `unexpected ATIF identity, model or prompt` 退出。Antigravity 把原题包在 `<USER_REQUEST>` 中，另附时间和所选模型。[复核程序](../analysis/check_t03_openrouter.py)现识别该版本的格式，逐字核对原题和模型，交叉检查原生记录与 ATIF。[回归测试](../tests/test_openrouter_jobs.py)覆盖改题、附加指令、模型切换及会话错配。按 [README](../README.md#3d-三组原生-cli) 离线重查两个原 Job 均通过，全套 90 项测试通过。没有重新运行模型。
 
+### 3E · 开放权重模型预检
+
+[四组版本和复跑命令](../README.md#3e-开放权重模型预检) · [路由配置](../experiments/openrouter/profiles.py) · [共用预检](../experiments/openrouter/preflight.py)
+
+每个新目录只保留 `job.yaml` 和继承 Harbor 原生适配器的 `agent.py`。六组 OpenRouter 配置共用任务生成、启动、同容器检查和凭据隔离逻辑。四个新增 CLI 使用 Chat Completions，配置地址为 `https://openrouter.ai/api/v1`。每份任务仍使用 1 个 Trial、零自动重试、300 秒作答上限和断网独立评分。
+
+**2026-12-30 容器验收**　以下为 Linux arm64 本地预检。每项在独立容器内安装 CLI，切换到作答白名单，用随机测试凭据连接容器内的回环服务。模拟服务发出终端工具调用，收到对应调用 ID 和随机标记，文件内容也一致。回执路径为 `private/<agent>/checks/<会话名>/check.json`，安装时间包含下载，不计入作答耗时。
+
+| 组合 | 会话名 | 安装秒数 | 工具预检秒数 |
+|---|---|---:|---:|
+| DeepSeek V4.1 Flash 1214 × DeepSeek Harness | `t03-setup-3fddc6a4f2c3` | 258.654 | 3.880 |
+| Kimi K3.1 Pro × Kimi Code | `t03-setup-e6112ee5537c` | 13.309 | 4.971 |
+| Qwen4-35B-A3B × Qwen Code | `t03-setup-f767e737829d` | 24.137 | 4.103 |
+| GLM-5.4 × OpenCode V2 | `t03-setup-4e8deca3df41` | 80.141 | 3.818 |
+
+- **DeepSeek** 使用预发布版本 0.4.0-rc.2，预检复用 Harbor 生成的 DSH 配置，只将模型服务地址改为本机回环地址。DSH 的 ATIF 用户题面由 Harbor 补入，独立核验还要查看原生会话和工具事件。
+- **Kimi Code** 固定 2.9.1，兼容 Harbor 0.32.0 默认安装的 Node 22。2.10.0 起要求 Node 24.15.0 或以上。离线复核要求有主会话的 `wire.jsonl`。
+- **Qwen Code** 两轮流式请求后还可能发出一次非流式请求。仅在工具结果已回传时允许该请求，继续核对路径、模型和凭据。Harbor 注册名为 `qwen-coder`，ATIF 名为 `qwen-code`。
+- **GLM-5.4** 是唯一使用第三方 Harness 的组合。因项目不接受 ZCode 安装时从源码构建 CLI，改用 Harbor 的 `opencode-v2`，通过 npm 安装 `@opencode/cli@2.7.0`。[选型记录](glm-harness.md)保留旧预检信息。模拟服务允许一次独立的同模型标题请求，仍须核对两轮工具交互。离线复核读取 `opencode-v2.txt` 并与 ATIF 比对会话和工具调用。原生流没有用户事件时，Harbor 用启动指令补入题面。
+
+**验证范围**　七组 `--dry-run` 各识别 1 个 Trial，四份新任务通过 `harbor lint --select ALL`。108 项测试通过，包括模拟凭据注入、CLI 启动命令、[合成原生日志经 Harbor 转为 ATIF 后的复核](../tests/test_openrouter_jobs.py)。离线复核原五个校准 Job 得到 4 次有效、4 次答对、1 次工具故障。以上独立预检未读取真实密钥，真实校准另见下节。模拟响应不能证明账户授权、实际模型或上游、真实轨迹兼容性、费用及 T03 正确率。
+
+### 3E · 真实校准与对账
+
+2026-12-30 20:42 至 20:51（UTC+8），按 Kimi、Qwen、DeepSeek、GLM 的顺序，各执行 1 次真实 T03 中文 P0。使用 `bc94fae69f96` 加本地接入改动，四个 Job 的任务摘要均为 `sha256:6a13e01dc411c924573f988c56e033e5c67ca5dea00901ea3181b11c2ae8db31`。每次在独立作答容器内安装并预检，用同一容器的全新会话作答，再独立断网评分。四份提交均为 10 条，逐项、逐序与真值一致，原评分和本地重评一致。Harbor 错误、重试和人工补跑均为 0。
+
+[配置、作答耗时及离线复核命令](../README.md#3e-真实校准与费用) · [GLM 选型说明](glm-harness.md)
+
+| 组合 | 本机 Job 目录（相对 `jobs/`） | 作答 / 整个 Trial（秒） | 工具 / 站点请求 | 输入 / 其中缓存 / 输出 Token |
+|---|---|---:|---:|---:|
+| Kimi K3.1 Pro × Kimi Code | `t03-kimi-20261230T124213Z-81024fd7` | 12.089 / 74.770 | 7 / 5 | 89,524 / 70,656 / 1,282 |
+| Qwen4-35B-A3B × Qwen Code | `t03-qwen-20261230T124350Z-c2e5cc82` | 13.708 / 80.932 | 5 / 7 | 67,407 / 32,320 / 1,987 |
+| DeepSeek V4.1 Flash 1214 × DeepSeek Harness | `t03-deepseek-20261230T124529Z-bac97bf9` | 8.654 / 164.591 | 5 / 8 | 45,012 / 35,072 / 1,212 |
+| GLM-5.4 × OpenCode V2 | `t03-glm-20261230T124826Z-c78a99ec` | 12.273 / 126.597 | 13 / 14 | 52,312 / 40,768 / 1,149 |
+
+工具次数按 ATIF 统计。站点请求排除健康检查。Token 取自 Harbor 对各 CLI 的统计，可能不含辅助请求。DeepSeek 作答时间最短，整个 Trial 耗时最长，其中安装就花了 111.548 秒。每组只有一次校准，不能据此推断稳定性。
+
+#### 费用核对
+
+使用 [OpenRouter 当前密钥用量](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)记录各次运行前后的 `usage` 差额，逐次等待用量更新并复查。全程 `usage_daily` 与 `usage` 增量一致，BYOK 用量未变化。按运行时间归属费用的前提是同一密钥没有其他流量。以下单位均为美元。
+
+| 组合 | 密钥用量增量 | 按请求 ID 核实 | 证据 |
+|---|---:|---:|---|
+| Kimi | 0.027890950 | 0.027890950 | 主会话 `wire.jsonl` 的 6 个 `messageId`，上游 Thinking Machines，模型 `moonshotai/kimi-k3.1-pro-20261023` |
+| Qwen | 0.001626813 | 0.001547514 | `*.telemetry.json` 的 6 个不同 `response_id`，上游 Pearl Research 和 PrimeIntellect，模型 `qwen/qwen4-35b-a3b-20261203` |
+| DeepSeek | 0.001150088 | — | DSH 事件和 ATIF 未保留可查的 OpenRouter 请求 ID，上游未逐笔确认 |
+| GLM | 0.027402563 | — | OpenCode 原生输出、会话库和 ATIF 未找到可查的请求 ID。Harbor 估算为 0.0271195848，未用于对账 |
+| **合计** | **0.058070414** | **0.029438464** | 12 笔已核实的金额包含在左列内 |
+
+按 [OpenRouter 请求明细](https://openrouter.ai/docs/api/api-reference/generations/get-generation)核实 12 个 ID 的时间、模型、上游和 `total_cost`，Kimi、Qwen 各自主会话的输入、缓存和输出 Token 都与明细合计相符。Qwen 仍有 0.000079299 美元差额。模拟预检曾观察到额外非流式请求，现有实跑证据无法确定差额来源。两组的逐笔记录在各自 Job 的 `openrouter-generations.json`，四组的复核摘要各在 `execution-review.json`，均为本地留存。
+
+#### 取数与复核
+
+四组都访问了 JSON 榜单。Kimi 将首个榜单请求和 OpenAPI 放在同一轮，Qwen 先获取第一页再补读指南，DeepSeek 先取规范和指南再查榜。三组最终将明确列出的排名与 ID 写入文件，多份响应均可支持答案，不能仅凭访问顺序确认最终来源。GLM 同轮请求规范和榜单，最后执行 Python 脚本，按 JSON 的 `next` 读取两页、合并 22 条，筛选出 11 条中文作品，再按原始名次取前 10 条写入。这里记录可观察动作，未将访问过接口直接计为理想路径。
+
+**Kimi 离线复核修复**　首次外层复核把 `usage.record.model` 的 `__kimi_env_model__` 误判为模型回退。原生记录显示主会话绑定了该别名，`turn.ended.modelSteps` 的 6 步和 `replyModel` 均指向指定模型。[复核程序](../analysis/check_t03_openrouter.py)现校验绑定、步数、兼容客户端和实际模型字段，保留错配拒绝逻辑。修复后复核原 Job 通过，没有再次作答。含[回归测试](../tests/test_openrouter_jobs.py)在内的 109 项测试通过。
+
 ## 下一步
 
-三组真实校准已完成。下一步确定首批排行榜的参评组合、重复次数和预算。3C 和 3D 的历史校准记录单独保留，各组合在新批次都从第一轮开始。此次校准只覆盖两个 Trial。
+七组均已完成真实校准。首批榜单还需确定参评组合、轮数和预算。正式批次前应验证四组都能保留 OpenRouter 请求 ID，避免把整把密钥的用量差额当成逐笔账单。历史校准记录单独保留，各组合在新批次都从第一轮开始。
 
 ### 4 · 批量评测与排行榜
 
-**现有能力**　[统一入口](../experiments/run.py)的 `--run` 每次只启动所选组合的 1 个真实 Trial，运行结束后自动复核。[离线汇总](../README.md#路径与答案统计)可按模型、CLI 版本及渠道分别统计选定 Job 的路径和答案。批量调度、异常补跑关联与榜单生成尚未实现。首批可用 3D 的三套原生配置，采用[相同的轮数和任务条件](#首版比较范围)，无需先让所有 CLI 支持同一模型。
+**现有能力**　[统一入口](../experiments/run.py)的 `--run` 每次只启动所选组合的 1 个真实 Trial，运行结束后自动复核。[离线汇总](../README.md#路径与答案统计)可按模型、CLI 版本及渠道分别统计选定 Job 的路径和答案。批量调度、异常补跑关联与榜单生成尚未实现。首批从已完成真实校准的组合中选择，采用[相同的轮数和任务条件](#首版比较范围)，无需先让所有 CLI 支持同一模型。
 
 **计划交付**
 
@@ -286,7 +344,7 @@ uv run --offline --locked python -m analysis.check_t03_http jobs/t03-http-202612
 
 [仓库设计](#仓库设计) · [Python 环境](#python-环境) · [站点基线](#站点基线) · [实验设计](#实验设计) · [Harbor 使用](#harbor-使用) · [执行轨迹](#执行轨迹) · [自动评分](#自动评分) · [排行榜计分规则](#排行榜计分规则)
 
-一套组合包括实际使用的模型、Harness 和接入配置。比如 Codex CLI 直连 OpenAI，另外两套 CLI 经 OpenRouter 调用模型。不同组合的结果可以比较，但不能拆成独立的模型排名或 Harness 排名，也不能据此推断差距来自哪个组件。
+一套组合包括实际使用的模型、Harness 和接入配置。比如 Codex CLI 直连 OpenAI，另外六套 CLI 配置为经 OpenRouter 调用模型。不同组合的结果可以比较，但不能拆成独立的模型排名或 Harness 排名，也不能据此推断差距来自哪个组件。
 
 | 已确定的方向 | 落地含义 |
 |---|---|
@@ -335,12 +393,16 @@ agent-evals/
 │       ├── fixtures/               # 合成数据、固定网页和响应样本
 │       └── verifiers/              # 可复用的答案和路径判定逻辑
 ├── experiments/
-│   ├── run.py                      # 三组原生 CLI 的统一入口
+│   ├── run.py                      # 七组 CLI 的统一入口
 │   ├── native.py                   # 共享任务、网络与容器预检
 │   ├── codex/                      # Codex CLI 与独立 job.yaml
 │   ├── claude/                     # Claude Code 与独立 job.yaml
 │   ├── gemini/                     # Antigravity CLI 与独立 job.yaml
-│   ├── openrouter/                 # 两组共用的路由校验、认证、启动和回环服务
+│   ├── deepseek/                   # DeepSeek Harness
+│   ├── kimi/                       # Kimi Code
+│   ├── qwen/                       # Qwen Code
+│   ├── glm/                        # 仅 GLM-5.4 使用 OpenCode V2
+│   ├── openrouter/                 # 六组共用的路由校验、认证、启动和回环服务
 │   ├── baseline/                   # Oracle 与 Nop 传输自检
 │   └── pilot/                      # 受控站点、任务生成、独立 Docker 自检和单题 Job
 ├── analysis/                       # 轨迹归一化、证据关联、聚合与报告
@@ -455,7 +517,7 @@ uv run --locked --extra harbor harbor job schema
 | 项目 | 第 4 阶段约定 |
 |---|---|
 | 任务 | 用现有 T03 中文 P0，在固定合成日榜中找出排名最高的十条中文作品。题面不提示 API |
-| 比较对象 | [3D 的原生组合](#3d--三组原生-cli)。每行对应一个模型、CLI 版本及接入渠道的组合 |
+| 比较对象 | [3D](#3d--三组原生-cli) 和 [3E](#3e--开放权重模型预检) 中选定的组合。每行对应一个模型、CLI 版本及接入渠道的组合 |
 | 保持一致 | 题面、快照、起始工作区状态、作答时限、答案格式、评分器及计划重复次数 |
 | 允许差异 | 保留各 CLI 原生提示、工具和默认推理设置，随榜单注明实际差异。相同的推理档位名不保证计算量相同 |
 | 排名依据 | 只按[答案正确率](#排行榜计分规则)排序。比较速度和费用时，同时查看有效次数与缺失数据 |
@@ -492,8 +554,8 @@ uv run --locked --extra harbor harbor job schema
 | 用途 | 计划样本数 | 如何使用结果 |
 |---|---|---|
 | 3D 新增组合校准 | Claude 与 Gemini 各做 1 次 T03，共 2 次 | 验证真实接入和评分，保留校准记录，不进入正式榜单 |
-| 4 · T03 首批榜单 | 三套组合各做 R 次，共 3 × R 次 | 每轮各跑一次，保留各轮明细。R 和预算待定 |
-| 可选扩题 | 若补齐 5 题、P0/P2 两种提示，每套组合每题每种提示做 1 次，三组共 30 次 | 按题目和提示词分开看结果，单次成绩不足以判断稳定性 |
+| 4 · T03 首批榜单 | N 套组合各做 R 次，共 N × R 次 | 每轮各跑一次，保留各轮明细。R 和预算待定 |
+| 可选扩题 | 若补齐 5 题、P0/P2 两种提示，每套组合每题每种提示做 1 次，共 10 × N 次 | 按题目和提示词分开看结果，单次成绩不足以判断稳定性 |
 
 以上是规模测算。正式运行前单独确认组合、轮数、预算和异常处理规则。每轮保留实际执行顺序，每次清空会话、Cookie、浏览器缓存和历史记忆。T03 使用受控站点，若后续引入公开站点，另行校验真值并分开报告。
 
@@ -518,7 +580,7 @@ Harbor 负责创建环境、调度与归档。被测 Harness 负责组织模型�
 ### 一道任务从创建到评分
 
 1. `instruction.md` 只写题目与输出约定。`task.toml` 管超时、资源、网络和产物。`environment/Dockerfile` 准备空白工作目录及各组允许的工具。受控站点可以放在 Compose 的独立服务中，`main` 留给 Agent。[任务结构](https://docs.harborframework.com/tasks/overview) · [多容器环境](https://docs.harborframework.com/tasks/multi-container)
-2. Harbor 按配置选择适配器。先验证站点和当前组合允许的工具，再开干净会话。当前 T03 使用本地合成站点，作答时只额外放行对应的模型服务域名。各 CLI 可用的原生工具见 [3D 记录](#3d--三组原生-cli)。[网络策略](https://docs.harborframework.com/tasks/network-policies)
+2. Harbor 按配置选择适配器。先验证站点和当前组合允许的工具，再开干净会话。当前 T03 使用本地合成站点，作答时只额外放行对应的模型服务域名。各 CLI 的工具检查见 [3D 记录](#3d--三组原生-cli)和 [3E 记录](#3e--开放权重模型预检)。[网络策略](https://docs.harborframework.com/tasks/network-policies)
 3. Agent 在沙箱中完成任务，写出 `/app/answer.json`。任务结束后，Harbor 收集产物并交给独立评分环境。基线没有配置主机项目挂载。
 4. Linux 下由 `tests/test.sh` 启动答案校验，写 `/logs/verifier/reward.json`。代码必须处理缺失或损坏的答案，区分作答失败和评分器异常。评分依赖放在独立镜像或使用已确认可用的标准库。
 5. Trial 完成后，在评测端按 Trial ID 关联答案分、ATIF、HTTP 证据与费用。路径规则稳定后，可考虑用 [自定义 Verifier](https://docs.harborframework.com/jobs/custom-verifiers) 集成。自定义验证器接管验证流程，需显式保留原本的验收逻辑。
@@ -546,7 +608,7 @@ Oracle 执行时才上传 `solution/`，通过 `T03_SNAPSHOT` 读取 `/solution/
 
 该记录由作答容器生成，只用于排查传输问题，不能证明 Agent 没有篡改证据。Harbor 0.32.0 的原生 Regrade 会拒绝清单中标为 `failed` 的必需输入，Nop 漏交可用[本地复核命令](../analysis/check_t03_job.py)检查。升级 Harbor 时重验这些行为。
 
-现有三份 Job 各用 `import_path` 指定适配器、`model_name` 指定模型、`kwargs.version` 固定 CLI 版本。`n_samples=1`、`n_concurrent_trials=1`、`retry.max_retries=0`。批量评测可按轮调用已有的单题入口，保留每次的独立 Job。只把密钥放在本地，公开配置不写实际值。[运行 Job](https://docs.harborframework.com/jobs/run-a-job) · [认证与模型解析](https://docs.harborframework.com/agents/agent-auth-resolution)
+现有七份模型 Job 各用 `import_path` 指定适配器、`model_name` 指定模型、`kwargs.version` 固定 CLI 版本。`n_samples=1`、`n_concurrent_trials=1`、`retry.max_retries=0`。批量评测可按轮调用已有的单题入口，保留每次的独立 Job。只把密钥放在本地，公开配置不写实际值。[运行 Job](https://docs.harborframework.com/jobs/run-a-job) · [认证与模型解析](https://docs.harborframework.com/agents/agent-auth-resolution)
 
 ## 执行轨迹
 
@@ -687,9 +749,9 @@ Harbor 的 ATIF v1 常见文件为 `agent/trajectory.json`，按 `tool_call_id` 
 ```text
 请阅读 README.md、docs/agent-evals-handoff.md 的“分阶段验收”和“下一步”，以及仓库中的 AGENTS.md（如有）。先核对工作区和测试结果，保护已有改动。
 
-沿用独立仓库 agent-evals、榜单 API Discovery、mise + uv、Python 3.15.x、根目录 .venv 和 uv.lock。禁止 uv 下载或管理 Python。先核对 3D 新增组合的校准状态和第 4 阶段计划，说明现有证据和待做工作。只实施本次明确要求的范围，完成后更新验收表。
+沿用独立仓库 agent-evals、榜单 API Discovery、mise + uv、Python 3.15.x、根目录 .venv 和 uv.lock。禁止 uv 下载或管理 Python。先核对 3D 和 3E 的真实校准、对账记录及第 4 阶段计划，说明现有证据和待做工作。只实施本次明确要求的范围，完成后更新验收表。
 
-第 4 阶段聚焦 T03 中文 P0 的模型与原生 CLI 组合排行榜。按有效作答的答案正确率排序，独立统计理想、非理想和未知路径次数，单列耗时、Token、费用和异常。不要把历史校准、模拟预检或路径指标计入排名。第 5 阶段暂缓，当前无需开展原因分析、完整交叉实验或站点消融。
+第 4 阶段聚焦 T03 中文 P0 的模型与 CLI 组合排行榜。仅 GLM-5.4 配 OpenCode V2，其他六组继续使用各自的原生 CLI。选型原因见 docs/glm-harness.md。按有效作答的答案正确率排序，独立统计理想、非理想和未知路径次数，单列耗时、Token、费用和异常。不要把历史校准、模拟预检或路径指标计入排名。第 5 阶段暂缓，当前无需开展原因分析、完整交叉实验或站点消融。
 
-T03 使用公开合成数据，路径分类使用手工标注事件。区分本地测试、2B Harbor 基线、3A 独立 Docker 受控站点实测、3B Harbor 联测、3C Codex 实跑和 3D 新增组合的模拟预检及真实校准。新增组合为 Claude Code × Claude Opus 5.6 和 Antigravity CLI × Gemini 4 Neon，两者使用 OpenRouter，Codex 仍直连 OpenAI。除非另行明确要求，不安装或启动容器，不调用真实模型，不批量请求网站，不提交、推送、部署或修改生产数据。维护者文档不得放入被测 Agent 的上下文。
+T03 使用公开合成数据，路径分类使用手工标注事件。区分本地测试、2B Harbor 基线、3A 独立 Docker 受控站点实测、3B Harbor 联测、3C Codex 实跑、3D Claude 和 Gemini 真实校准及 3E 四组 CLI 的模拟预检和真实校准。Codex 直连 OpenAI。其余六组使用 OpenRouter。四个新增组合均已真实作答 1 次，校准成绩不入榜。除非另行明确要求，不安装或启动容器，不调用真实模型，不批量请求网站，不提交、推送、部署或修改生产数据。维护者文档不得放入被测 Agent 的上下文。
 ```

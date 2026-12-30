@@ -1,12 +1,12 @@
 # agent-evals
 
-[三组原生 CLI](#3d-三组原生-cli) · [路径与答案统计](#路径与答案统计) · [排行榜计划](docs/agent-evals-handoff.md#4--批量评测与排行榜) · [计分规则](docs/agent-evals-handoff.md#排行榜计分规则) · [验收进度](docs/agent-evals-handoff.md#分阶段验收) · [下一步](docs/agent-evals-handoff.md#下一步)
+[三组真实校准](#3d-三组原生-cli) · [四组开放权重模型实测](#3e-真实校准与费用) · [路径与答案统计](#路径与答案统计) · [排行榜计划](docs/agent-evals-handoff.md#4--批量评测与排行榜) · [计分规则](docs/agent-evals-handoff.md#排行榜计分规则) · [验收进度](docs/agent-evals-handoff.md#分阶段验收) · [下一步](docs/agent-evals-handoff.md#下一步)
 
 **同一道查榜题，各组合有多少次采用理想路径，又有多少次答对？** 第一版聚焦 T03 中文 P0，要求找出指定日榜中排名最高的十条中文作品，题面不提示 API。各组合使用同一份合成榜单和评分器。取数路径与答案分开统计，排名只看答案正确率，耗时、Token 和费用单列。
 
 T03 已完成三套原生 CLI 的真实校准。Codex CLI 直连 OpenAI，[3 次实跑](#3c-codex-单题校准)中首次工具故障，修复后两次有效作答均正确。Claude Opus 5.6 和 Gemini 4 Neon 通过 OpenRouter [各实跑 1 次](docs/agent-evals-handoff.md#3d--真实校准)，各答对全部 10 条记录，逐笔核对费用合计 0.240914667 美元。
 
-**目前还没有同期排行榜。** 历史校准、模拟预检和自检不参与排名。下一步确定首批组合、轮数和预算，再按同一计划重复测试。第 5 阶段的原因分析暂缓。
+**7 组配置都已完成真实校准。** 只有 [GLM-5.4 使用 OpenCode V2](docs/glm-harness.md)，其余六组使用各自的原生 CLI。[新增四组](#3e-真实校准与费用)经 OpenRouter 各实跑 1 次，全部答对，密钥用量合计增加 0.058070414 美元。首批排行榜的组合、轮数和预算待定，历史校准、模拟预检和自检不参与排名。
 
 ## T03 · 同一份答案，不同的取数路径
 
@@ -207,9 +207,9 @@ uv run --offline --locked --inexact python -m analysis.run_t03 --jsonl --traces 
 | [`claude/job.yaml`](experiments/claude/job.yaml) | [Claude Opus 5.6](https://openrouter.ai/anthropic/claude-opus-5.6) · `anthropic/claude-opus-5.6` | Claude Code 2.1.358 | OpenRouter Messages | `OPENROUTER_API_KEY` |
 | [`gemini/job.yaml`](experiments/gemini/job.yaml) | [Gemini 4 Neon](https://openrouter.ai/google/gemini-4-neon) · `google/gemini-4-neon` | Google Antigravity CLI 1.6.4 | OpenRouter Chat Completions | `OPENROUTER_API_KEY` |
 
-`--agent` 接受 `codex`、`claude` 或 `gemini`，对应 `experiments/<agent>/job.yaml`。启动器校验后把该文件直接传给 Harbor。查看或调整模型和 CLI 版本时，找到对应 YAML 的 `agents[0].model_name` 和 `agents[0].kwargs.version`。密钥只放在本地 `.env`。
+`--agent` 接受 `codex`、`claude`、`gemini` 和 [3E](#3e-开放权重模型预检) 的四个名称，对应 `experiments/<agent>/job.yaml`。启动器校验后把该文件直接传给 Harbor。查看或调整模型和 CLI 版本时，找到对应 YAML 的 `agents[0].model_name` 和 `agents[0].kwargs.version`。密钥只放在本地 `.env`。
 
-按 [Harbor 自检](#harbor-自检)准备可选依赖和 Docker。以下命令都不需要密钥。`--dry-run` 检查三份单题配置，带 `--agent` 时只查指定组合。`--smoke` 会在临时容器内联网安装一个 CLI，收紧网络后用本地模拟服务验证模型名、协议、终端和工具结果回传。每次执行都会新建环境。
+按 [Harbor 自检](#harbor-自检)准备可选依赖和 Docker。以下命令都不需要密钥。`--dry-run` 检查七份单题配置，带 `--agent` 时只查指定组合。`--smoke` 会在临时容器内联网安装一个 CLI，收紧网络后用本地模拟服务验证模型名、协议、终端和工具结果回传。每次执行都会新建环境。
 
 ```sh
 uv run --offline --locked --extra harbor python -m experiments.run --dry-run
@@ -217,7 +217,7 @@ uv run --offline --locked --extra harbor python -m experiments.run --agent claud
 uv run --offline --locked --extra harbor python -m experiments.run --agent gemini --smoke
 ```
 
-也可以直接使用各自的模块入口，三者都支持 `--dry-run`、`--smoke` 和 `--run`。
+3D 的三个历史入口仍可使用，三者都支持 `--dry-run`、`--smoke` 和 `--run`。
 
 ```sh
 uv run --offline --locked --extra harbor python -m experiments.codex.run --dry-run
@@ -230,7 +230,7 @@ uv run --offline --locked --extra harbor python -m experiments.gemini.run --dry-
 获得单次运行授权后，选定 `agent` 再执行。无需单独跑 `--smoke`。
 
 ```sh
-agent=claude  # codex、claude 或 gemini
+agent=claude  # 替换为已授权的单个组合
 uv run --offline --locked --extra harbor python -m experiments.run --agent "$agent" --run
 ```
 
@@ -242,6 +242,51 @@ uv run --offline --locked --inexact python -m analysis.check_t03_openrouter jobs
 ```
 
 Claude 和 Gemini 共用 [OpenRouter 路由校验](experiments/openrouter/config.py)。Harbor 先解析 `openrouter/` 前缀，CLI 收到表中完整的模型 ID。[复核程序](analysis/check_t03_openrouter.py)按运行时的 `lock.json` 核对模型和 CLI 版本，再检查同容器回执、原生会话、ATIF 工具调用、HTTP 日志及答案重评。`estimated_usd` 只保留 Harbor 估算，缺值为空。本次另按请求 ID 向 OpenRouter 逐笔核对实际后端、用量与费用，见[真实校准记录](docs/agent-evals-handoff.md#3d--真实校准)。
+
+### 3E 开放权重模型预检
+
+以下四组沿用 T03 中文 P0 的题面、快照、300 秒作答时限和独立评分器。每组各有一份 Job，统一走 OpenRouter Chat Completions。表中列出 CLI 收到的模型名，Harbor 配置额外带 `openrouter/` 前缀。
+
+| `--agent` 与 Job | OpenRouter 模型 ID | CLI 与固定版本 | Harbor 适配器 |
+|---|---|---|---|
+| [deepseek](experiments/deepseek/job.yaml) | `deepseek/deepseek-v4.1-flash-1214` | DeepSeek Harness 0.4.0-rc.2 | `deepseek-harness` |
+| [kimi](experiments/kimi/job.yaml) | `moonshotai/kimi-k3.1-pro` | Kimi Code 2.9.1 | `kimi-code` |
+| [qwen](experiments/qwen/job.yaml) | `qwen/qwen4-35b-a3b` | Qwen Code 0.35.0 | `qwen-coder` |
+| [glm](experiments/glm/job.yaml) | `z-ai/glm-5.4` | OpenCode V2 2.7.0 | `opencode-v2` |
+
+**只做预检**时，在 [Harbor 环境](#harbor-自检)就绪后执行下列命令。每条都独立运行，不需要 `.env`。GLM 通过 npm 安装 OpenCode V2，保留原有 512 MiB 容器上限。[为什么移除 ZCode](docs/glm-harness.md)
+
+```sh
+uv run --offline --locked --extra harbor python -m experiments.run --agent deepseek --smoke
+uv run --offline --locked --extra harbor python -m experiments.run --agent kimi --smoke
+uv run --offline --locked --extra harbor python -m experiments.run --agent qwen --smoke
+uv run --offline --locked --extra harbor python -m experiments.run --agent glm --smoke
+```
+
+成功回执位于 `private/<agent>/checks/<会话名>/check.json`。[模拟服务](experiments/openrouter/smoke.py)核对请求中的模型和测试凭据，通过真实终端执行 curl、写文件、用 Python 读回随机标记，再核对后续消息中的工具调用 ID 和标记。四组均已通过这项检查。[验收记录](docs/agent-evals-handoff.md#3e--开放权重模型预检)列出版本选择和测试范围。以下真实校准另行统计。
+
+### 3E 真实校准与费用
+
+2026-12-30，四组在同一份受控榜单上各运行一次。四份提交均与固定真值完全一致，独立评分和离线重评都得 1 分，未补跑。下表的作答时间不含安装、预检和评分。
+
+| 模型 × CLI | 正确记录 | 作答时间 | 站点请求 | OpenRouter 密钥用量增量（美元） |
+|---|---:|---:|---:|---:|
+| Kimi K3.1 Pro × Kimi Code | 10/10 | 12.089 秒 | 5 | 0.027890950 |
+| Qwen4-35B-A3B × Qwen Code | 10/10 | 13.708 秒 | 7 | 0.001626813 |
+| DeepSeek V4.1 Flash 1214 × DeepSeek Harness | 10/10 | 8.654 秒 | 8 | 0.001150088 |
+| GLM-5.4 × OpenCode V2 | 10/10 | 12.273 秒 | 14 | 0.027402563 |
+
+**合计 0.058070414 美元**，按四次串行运行期间的同一密钥用量差额统计，假设没有其他程序同时使用该密钥。其中 12 笔可按请求 ID 核对，共 0.029438464 美元，已包含在合计内。详见[账单依据、取数过程及复核记录](docs/agent-evals-handoff.md#3e--真实校准与对账)。
+
+本机可对已留存的四个 Job 离线复核，无需密钥和 Docker。其他机器需提供相应的原始 Job 目录。
+
+```sh
+uv run --offline --locked --inexact python -m analysis.summarize_t03 \
+  jobs/t03-kimi-20261230T124213Z-81024fd7 \
+  jobs/t03-qwen-20261230T124350Z-c2e5cc82 \
+  jobs/t03-deepseek-20261230T124529Z-bac97bf9 \
+  jobs/t03-glm-20261230T124826Z-c78a99ec
+```
 
 ### 答案评分
 

@@ -1,0 +1,25 @@
+schema_version: 2
+tasks:
+  - path: private/deepseek/t03-zh-p0
+agents:
+  - import_path: experiments.deepseek.agent:CheckedDeepSeek
+    model_name: openrouter/deepseek/deepseek-v4.1-flash-1214
+    base_url: https://openrouter.ai/api/v1
+    model_api_format: openai_chat_completions
+    model_api_key_name: OPENROUTER_API_KEY
+    override_setup_timeout_sec: 600
+    extra_allowed_hosts: [openrouter.ai]
+    kwargs:
+      version: "0.4.0-rc.2"
+      disable_web_search: true
+n_samples: 1
+n_concurrent_trials: 1
+retry:
+  max_retries: 0
+environment:
+  type: docker
+  delete: true
+artifacts:
+  - service: archive
+    source: /tmp/requests.jsonl
+    destination: archive/requests.jsonl

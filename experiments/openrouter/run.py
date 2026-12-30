@@ -20,7 +20,7 @@ def launch(profile, prepare, *, live=False, smoke_only=False):
     name = profile.here.name
     env = harbor_env() | {"OPENROUTER_API_KEY": PLACEHOLDER}
     if smoke_only:
-        return subprocess.run([sys.executable, "-m", f"experiments.{name}.preflight"],
+        return subprocess.run([sys.executable, "-m", "experiments.openrouter.preflight", name],
                               cwd=ROOT, env=env).returncode
 
     prepare()
