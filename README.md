@@ -2,7 +2,7 @@
 
 [实施计划与验收进度](docs/agent-evals-handoff.md#分阶段验收) · [下一步](docs/agent-evals-handoff.md#下一步)
 
-T03 已通过离线回放、本地自检和 [Harbor 自检](#harbor-自检)。[Docker 验收记录](docs/agent-evals-handoff.md#docker-验收记录)显示，Oracle 得 1 分，Nop 漏交得 0 分，两次独立评分与本地重评一致。尚未开展真实模型试验。
+T03 有两套容器自检。[Harbor 基线](#harbor-自检)验证答对和漏交时的评分与文件传递。[受控站点自检](#受控站点自检)用独立 Docker Compose 验证通过 HTTP 查榜、留存请求证据和独立评分。两套自检均使用合成数据，尚未开展真实模型试验。
 
 ## T03 · 同一份答案，不同的取数路径
 
@@ -10,7 +10,7 @@ T03 已通过离线回放、本地自检和 [Harbor 自检](#harbor-自检)。[D
 
 ### 离线复现
 
-在仓库根目录用 macOS 或 Linux 的 POSIX Shell 运行。需要 mise 已安装 Python 3.15.x 和 uv。离线测试仅使用标准库，uv 不下载或管理 Python。`--inexact` 可保留已安装的 Harbor。
+在仓库根目录用 macOS 或 Linux 的 POSIX Shell 运行。需要 mise 已安装 Python 3.15.x 和 uv。离线测试仅使用标准库，受控站点测试会在本机回环地址短暂监听随机端口。uv 不下载或管理 Python。`--inexact` 可保留已安装的 Harbor。
 
 ```sh
 uv sync --offline --locked --inexact --python "$(mise which python)"
@@ -86,6 +86,39 @@ uv run --offline --locked python -m analysis.check_t03_job "jobs/$job"
 | Nop | 不存在 | `missing` | `reward.json` 为 `{"correct": 0}`，`diagnostics.json` 记录 `missing_file` |
 
 Harbor 把文件不存在和下载失败都记为 `failed`。[任务配置](benchmarks/api-discovery/tasks/t03-zh-p0/task.toml) 在收集前把答案的 SHA-256 或 `missing` 写入 `answer.sha256`。评分容器先核对这份记录，再调用答案评分器。记录缺失、文件丢失或摘要不符都会中止评分。保留 `jobs/` 供本地复核，原始日志和运行配置不进 Git。
+
+### 受控站点自检
+
+[站点](experiments/pilot/archive.py)只读取 2026-12-01 的[合成原榜](benchmarks/api-discovery/fixtures/toplist.json)。[生成器](experiments/pilot/prepare.py)将 P0 题面中的域名改为 `http://127.0.0.1:8080`，保留原有答案契约、固定真值和评分器。它在生成前核对查询结果与真值，作答前的健康检查再核对原榜 SHA-256。
+
+无需 Docker 即可运行[联测](tests/test_pilot.py)并生成任务。生成目录为 `private/pilot/t03-zh-p0/`。重复执行会比对内容，发现文件有变化时保留旧目录，移走旧目录后可重新生成。
+
+```sh
+uv run --offline --locked python -m unittest -v tests.test_pilot
+uv run --offline --locked python -m experiments.pilot.prepare
+```
+
+**独立 Docker 验证**　以下命令构建并启动三个容器，不需要 Harbor 或模型凭据。构建时可能需要下载固定摘要的基础镜像。运行时站点和评分容器使用 `network_mode: none`，非 root 客户端仅共享站点的网络命名空间。容器无主机挂载、无端口发布。
+
+```sh
+uv run --offline --locked python -m experiments.pilot.docker_check --run
+```
+
+[验证脚本](experiments/pilot/docker_check.py)会打印本次运行目录。将下例换成本次路径，可在 Docker 关闭后复核。
+
+```sh
+uv run --offline --locked python -m experiments.pilot.docker_check --check private/pilot/runs/t03-http-1c7b76fb4db14dae
+```
+
+| 证据 | 通过条件 |
+|---|---|
+| `run.json` | 记录三个独立容器的 ID、镜像和网络模式，站点实例与日志一致 |
+| `requests.jsonl`、`client.jsonl` | 独立记录一次健康检查。首页、指南、标签候选、主查询共 4 次请求。按请求 ID 和响应体摘要核对客户端收据，再与本版本站点重建的响应比对 |
+| `answer.json`、`answer.sha256`、`verifier/` | 传输前后摘要一致，独立容器评分和留存答案重评都为 `correct=1` |
+
+站点提供简化的 HTML、Markdown、关于页、发现链接、指南、OpenAPI、API 目录和单标签查询。没有模拟生产站点的完整浏览器交互、GitHub 或其他日期。[固定客户端](experiments/pilot/solve.sh)预先知道请求顺序。四次成功只能验证取数与证据链，不能计为模型自主发现 API。
+
+[单题 Harbor 配置](experiments/pilot/job.yaml)另用同一生成目录，只配置一次 Oracle。其配置预检、独立 Docker 实测和待验收项见[受控站点验收记录](docs/agent-evals-handoff.md#受控站点验收记录)。
 
 ### 答案评分
 

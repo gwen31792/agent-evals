@@ -1,0 +1,11 @@
+services:
+  # Harbor 0.32 shares its isolated network namespace across both services.
+  # The server listens on loopback only. No published ports or shared volumes.
+  archive:
+    build:
+      context: ./archive
+    healthcheck:
+      test: ["CMD", "python3", "-I", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 1).close()"]
+      interval: 1s
+      timeout: 2s
+      retries: 10

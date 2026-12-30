@@ -1,0 +1,17 @@
+# Standalone smoke test. No Harbor agent, credentials, host mounts or published ports.
+services:
+  archive:
+    network_mode: none
+  main:
+    build: .
+    network_mode: service:archive
+    depends_on:
+      archive:
+        condition: service_healthy
+    user: agent
+    cap_drop: [ALL]
+    command: ["sleep", "infinity"]
+  verifier:
+    build: .
+    network_mode: none
+    command: ["sleep", "infinity"]
