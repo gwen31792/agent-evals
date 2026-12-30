@@ -1,0 +1,53 @@
+schema_version = "1.4"
+artifacts = ["/app/answer.json", "/app/answer.sha256"]
+
+[environment]
+network_mode = "no-network"
+workdir = "/app"
+cpus = 1
+memory_mb = 512
+
+# Runs before agent setup, including before Oracle uploads /solution.
+[environment.healthcheck]
+command = '''
+test -d /app && test -z "$(ls -A /app)" &&
+test ! -e /tests && test ! -e /solution &&
+test ! -e /fixtures && test ! -e /logs/verifier/reward.json
+'''
+retries = 1
+
+[agent]
+user = "agent"
+timeout_sec = 60
+
+[solution.env]
+T03_SNAPSHOT = "/solution/toplist.json"
+
+[verifier]
+environment_mode = "separate"
+timeout_sec = 60
+
+[verifier.env]
+T03_RECEIPT = "/app/answer.sha256"
+
+# Harbor records a missing file and a failed download as "failed" alike.
+# Record the state in the agent container before either file is transferred.
+[[verifier.collect]]
+user = "agent"
+command = '''
+python3 -I - <<'PY'
+import hashlib
+from pathlib import Path
+
+answer = Path("answer.json")
+receipt = Path("answer.sha256")
+receipt.unlink(missing_ok=True)
+if answer.is_symlink():
+    raise SystemExit("expected a regular answer file")
+try:
+    state = hashlib.sha256(answer.read_bytes()).hexdigest()
+except FileNotFoundError:
+    state = "missing"
+receipt.write_text(state + "\n", encoding="ascii")
+PY
+'''

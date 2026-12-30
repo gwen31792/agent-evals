@@ -2,7 +2,7 @@
 
 [实施计划与验收进度](docs/agent-evals-handoff.md#分阶段验收) · [下一步](docs/agent-evals-handoff.md#下一步)
 
-T03 的离线评分、路径分类和[本地自检](#本地自检)已通过。下一步用 Harbor 和 Docker 验证答案传递与独立评分。
+T03 已通过离线回放、本地自检和 [Harbor 自检](#harbor-自检)。[Docker 验收记录](docs/agent-evals-handoff.md#docker-验收记录)显示，Oracle 得 1 分，Nop 漏交得 0 分，两次独立评分与本地重评一致。尚未开展真实模型试验。
 
 ## T03 · 同一份答案，不同的取数路径
 
@@ -10,10 +10,10 @@ T03 的离线评分、路径分类和[本地自检](#本地自检)已通过。�
 
 ### 离线复现
 
-在仓库根目录用 macOS 或 Linux 的 POSIX Shell 运行。需要 mise 已安装 Python 3.15.x 和 uv。项目仅使用标准库，uv 不下载或管理 Python。
+在仓库根目录用 macOS 或 Linux 的 POSIX Shell 运行。需要 mise 已安装 Python 3.15.x 和 uv。离线测试仅使用标准库，uv 不下载或管理 Python。`--inexact` 可保留已安装的 Harbor。
 
 ```sh
-uv sync --offline --locked --python "$(mise which python)"
+uv sync --offline --locked --inexact --python "$(mise which python)"
 uv run --offline --locked python -m unittest -v
 uv run --offline --locked python -m analysis.run_t03
 ```
@@ -55,7 +55,37 @@ cat "$work/app/answer.json" "$work/verifier/reward.json"
 | 漏交或提交的 JSON 损坏 | `{"correct": 0}` | 分别为 `missing_file`、`invalid_json` |
 | 真值损坏 | 不生成 | 非零退出，错误写入标准错误流 |
 
-单独复跑[脚本联测](tests/test_scripts.py)可用 `uv run --offline --locked python -m unittest -v tests.test_scripts`。这些测试只验证本地文件读写和评分，容器间的产物传递仍待验证。
+单独复跑[脚本联测](tests/test_scripts.py)和[传输故障测试](tests/test_harbor.py)可用 `uv run --offline --locked python -m unittest -v tests.test_scripts tests.test_harbor`。这些测试在临时目录运行，不启动容器。
+
+### Harbor 自检
+
+[基线 Job](experiments/baseline/job.yaml) 让 Oracle 和 Nop 各做一次 T03。两次 Trial 串行运行，各有独立的作答和评分容器，遇到异常不自动重试。只用合成数据，无需模型密钥。
+
+先同步可选依赖，再检查配置。首次同步需要联网。Harbor 0.32.0 的 `--dry-run` 会检查 Docker 守护进程是否可用，不会启动容器。
+
+```sh
+export HARBOR_TELEMETRY=0 LITELLM_LOCAL_MODEL_COST_MAP=True
+uv sync --locked --extra harbor --python "$(mise which python)"
+uv run --locked --extra harbor harbor lint --select ALL benchmarks/api-discovery/tasks/t03-zh-p0
+uv run --locked --extra harbor harbor run --dry-run --config experiments/baseline/job.yaml
+```
+
+以下命令会构建镜像并启动容器。首次运行可能需要拉取基础镜像和 Harbor 网络隔离组件。运行时禁用外网，勿用这份配置测试真实网站。
+
+```sh
+job="t03-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+uv run --locked --extra harbor harbor run --config experiments/baseline/job.yaml --job-name "$job"
+uv run --offline --locked python -m analysis.check_t03_job "jobs/$job"
+```
+
+[复核程序](analysis/check_t03_job.py) 按 Job ID 和 Trial ID 核对清单、提交、评分和诊断，并在临时目录对留存的答案重新评分。只要有一项不符就非零退出。单独复核已有 Job 时，只需运行最后一行并指定对应目录。
+
+| 自检 | `artifacts/app/answer.json` | `artifacts/app/answer.sha256` | `verifier/` 下的预期结果 |
+|---|---|---|---|
+| Oracle | 十条记录，与固定真值一致 | 答案文件的 SHA-256 | `reward.json` 为 `{"correct": 1}`，无诊断 |
+| Nop | 不存在 | `missing` | `reward.json` 为 `{"correct": 0}`，`diagnostics.json` 记录 `missing_file` |
+
+Harbor 把文件不存在和下载失败都记为 `failed`。[任务配置](benchmarks/api-discovery/tasks/t03-zh-p0/task.toml) 在收集前把答案的 SHA-256 或 `missing` 写入 `answer.sha256`。评分容器先核对这份记录，再调用答案评分器。记录缺失、文件丢失或摘要不符都会中止评分。保留 `jobs/` 供本地复核，原始日志和运行配置不进 Git。
 
 ### 答案评分
 

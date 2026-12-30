@@ -1,6 +1,6 @@
 # agent-evals 实施计划 · 榜单 API 发现实验
 
-**当前进度（2026-12-30）**　T03 已完成 2A [本地自检](../README.md#本地自检)，在干净目录离线复跑的 36 项测试全部通过。下一步是 2B Harbor 自检，需另行安排 Docker 运行，无需调用真实模型。
+**当前进度（2026-12-30）**　T03 已通过 2B [Docker 验收](#docker-验收记录)。Oracle 得 1 分，Nop 漏交得 0 分，两个 Trial 均无异常或重试。45 项离线测试通过。下一步是阶段 3，尚未授权调用真实模型。
 
 [离线复现](../README.md#离线复现) · [分阶段验收](#分阶段验收) · [下一步](#下一步) · [实验设计](#实验设计) · [新对话启动提示词](#新对话启动提示词)
 
@@ -13,8 +13,8 @@
 | 0 · 方案复核 | 已完成 | 已核对仓库、Python 与工具边界。真实模型的可用性留到阶段 3 验证 |
 | 1 · 离线样题 | 已完成 | T03 的基础榜单、缺号榜单、独立真值、正反例、答案评分和路径分类均已落地。28 项测试通过，已在干净目录离线复现 |
 | 2A · 本地自检 | 已完成 | 参考解得 1，先限名次、漏交和无效 JSON 得 0。真值损坏时非零退出，不留成绩。原有 28 项测试和新增 8 项脚本联测均通过 |
-| 2B · Harbor 自检 | **下一步** | 锁定 Harbor 并核验 CLI 配置。用 Docker 独立评分，Oracle 得 1，Nop 漏交得 0。确认答案未提前暴露，按 Trial ID 可找回产物 |
-| 3 · 一组真实试跑 | 待实施 | 确定调用权限、预算、Harness 和模型。先校准一题，核对原生日志、ATIF、实际网络证据、答案分、耗时与费用，再决定是否扩大到 10 次 |
+| 2B · Harbor 自检 | 已完成 | 两次作答前检查通过，Docker 独立评分得到 Oracle 1、Nop 0。已按 Trial ID 核对产物清单、答案、诊断及本地重评结果 |
+| 3 · 一组真实试跑 | **下一步** | 确定调用权限、预算、Harness 和模型。先校准一题，核对原生日志、ATIF、实际网络证据、答案分、耗时与费用，再决定是否扩大到 10 次 |
 | 4 · 交叉对照 | 待实施 | 验证共同模型组合，预先冻结口径、固定快照、随机顺序，保留全部异常与重试记录。人工抽查各类路径，输出分组报告和可追溯的失败案例 |
 | 5 · 复现实验 | 待实施 | 新环境按锁文件复建，历史材料可重新评分。再开展站点消融、工具返回值对照和保留题验证 |
 
@@ -22,16 +22,42 @@
 
 阶段 2A 的[脚本联测](../tests/test_scripts.py)为每个用例建立独立临时目录。[参考解](../benchmarks/api-discovery/tasks/t03-zh-p0/solution/solve.sh)仅读取[合成原榜](../benchmarks/api-discovery/fixtures/toplist.json)。换成缺号榜后，第 22 名进入答案。用基础榜真值评分时，[评分脚本](../benchmarks/api-discovery/tasks/t03-zh-p0/tests/test.sh)记录首处差异为 `wrong_rank`、`index=2`。题面、固定真值、答案评分器和路径规则均未改动。
 
+### 2B 准备与本地验证
+
+- [x] 已核验 [Python 环境](#python-环境)、锁文件和 Git 忽略规则。`jobs/`、`trials/`、`private/`、本地环境变量和凭据默认不入库。
+- [x] [任务配置](../benchmarks/api-discovery/tasks/t03-zh-p0/task.toml)和[基线 Job](../experiments/baseline/job.yaml)通过随包 schema 校验。`harbor lint --select ALL` 无发现，`--dry-run` 识别 2 个 Trial。两个内置 Agent 没有 kwargs schema，CLI 跳过该项，配置未传 kwargs。
+- [x] [9 项新增测试](../tests/test_harbor.py)覆盖 Oracle 快照、传输故障和离线复核。另用本地临时目录模拟两端文件系统，调用 Harbor 0.32.0 的 `ArtifactHandler`。Oracle 得 1，Nop 漏交得 0，模拟下载或恢复时丢失答案均不产生分数。
+
+### Docker 验收记录
+
+[基线 Job](../experiments/baseline/job.yaml) 于 2026-12-30 01:13:32 至 01:14:55（UTC+8）在本机串行运行，耗时 83.2 秒。Job ID 为 `6ef30960-1bc1-4a8d-9f14-d74ee6c91b80`，目录为 `jobs/t03-20261229T171310Z-46854/`。两个内置 Agent 均为 1.0.0，未调用真实模型或生产站点。
+
+| Agent | Trial ID | Job 下的目录 | 验收结果 |
+|---|---|---|---|
+| Oracle | `7b768e92-b1f1-4ddf-a208-7d9da45e429b` | `t03-zh-p0__a792cYN/` | `correct=1`，原榜第 2 至 20 名中的 10 条偶数名次及 ID 全部匹配，答案摘要一致 |
+| Nop | `a5934526-2bfa-459b-b73f-f2ab92389566` | `t03-zh-p0__G3EnKEH/` | `correct=0`，`reason=missing_file`，未生成答案 |
+
+两次 Trial 都通过了作答前的健康检查。检查时 `/app` 为空，`/solution`、`/tests`、`/fixtures` 和旧分数均不存在。两次独立评分均有效，本地用留存产物重评，分数和诊断与容器结果一致。
+
+Nop 的清单里，`answer.json` 状态是 `failed`。收集前的记录为 `missing`，Docker 日志确认源文件不存在，评分器也给出了 `missing_file`。三项证据一致，因此这次计为漏交。下载或恢复途中丢失答案的情况只做过本地故障模拟。
+
+**复核材料**　以下命令只读取现有 Job，在临时目录重评，不会启动 Docker。未保存本次 `jobs/` 的新环境可按 [README](../README.md#harbor-自检) 重新运行，使用新生成的 Job 名。
+
+```sh
+uv run --offline --locked python -m analysis.check_t03_job jobs/t03-20261229T171310Z-46854
+```
+
+- 本次使用 Python 3.15.2、uv 0.14.0、Harbor 0.32.0、Docker 29.10.2、Compose 5.8.1 和 Linux arm64 引擎。工作区基于 `2edae097f620`，包含未提交的 2B 改动。两个 Trial 的 `lock.json` 记录的 `task.digest` 均为 `sha256:019cdd21164edf96e10c487b5af7c7818578c51c25d7ea27646dfbebc947f6f1`。
+- 本地补充记录 `docker-observations.json` 位于 Job 目录，包含镜像 ID、网络模式、部分 Docker 事件及锁文件摘要。作答和评分使用 4 个不同的主容器，各配 1 个网络隔离容器。结束后已核对这 8 个容器及本次网络均已清理。任务配置为 `no-network`，未做外网连通性探测。
+- 首次启动 CLI 时写入用户缓存 `~/.cache/harbor` 被沙箱拒绝，当时尚未创建 Job。获得缓存写入权限后启动成功。日志中另有镜像 OS 预检查跳过提示，实际构建与运行成功。Nop 两个运行镜像均现场核对为 `linux/arm64`，文件系统层一致。
+
 ## 下一步
 
-### 2B · 接入 Harbor 和 Docker
+### 3 · 一组真实试跑
 
-此阶段需要另行安排容器运行，仍不需要真实模型。先对照 [Python 环境](#python-环境) 和 [Harbor 使用](#harbor-使用) 验证依赖与配置，再执行自检。
+阶段 3 先确认允许调用的模型、Harness、工具、网络范围和预算。当前样题使用合成真值，容器禁用外网。试跑前要让被测站点的数据和独立真值对应同一快照。若选择生产只读查询，需要另行核验真值，不能直接沿用合成答案。
 
-- [ ] 将 Harbor 加入项目依赖，更新并核验 `uv.lock`，用锁定版本检查任务与 Job 配置。准备记录运行产物前，检查 `jobs/`、私有材料和凭据的忽略规则。
-- [ ] 补齐 `task.toml`、`environment/Dockerfile`、`experiments/baseline/job.yaml`。本地 `solve.sh` 默认按仓库相对路径读原榜，容器中要单独为 Oracle 提供快照并核对路径，禁止误连生产站点。普通 Agent 环境不得包含参考解或真值。
-- [ ] 独立运行 Oracle 和 Nop。按 Trial ID 核对提交文件、`artifacts/manifest.json` 和评分结果。确认漏交才计 0 分，产物传输失败或评分器异常应单列。详见 [Harbor 产物收集](https://docs.harborframework.com/jobs/artifact-collection)。
-- [ ] 记录版本、运行标识、验收结果和未解决的问题。进入阶段 3 前，再确认真实调用范围与预算。
+获准后先跑一个组合的一道题，按 Trial ID 核对原生日志、ATIF、实际网络证据、答案分、耗时及费用。单题验收后再决定是否扩大到 10 次。本次 2B 授权仅覆盖上述 Docker 自检。
 
 ## 方案与依据
 
@@ -50,9 +76,9 @@
 | mise + uv | mise 管 Python 和 uv，uv 管根目录的 `.venv` 与 `uv.lock`。早先的 PDM 方案已作废 |
 | 公开方法，隔离盲测 | 公开可复现的小样和评分方法，保留未公开题目与答案。原始运行资料默认不进 Git |
 
-榜单网站此前已完成 API 发现入口改造，详见[站点基线](#站点基线)。网站历史验收与评测工程的合成样本分别记录。当前仓库的[答案评分器](../benchmarks/api-discovery/tasks/t03-zh-p0/tests/evaluate.py)只读取提交和独立真值，[路径分类器](../analysis/classify_path.py)只读取归一化事件，[回放程序](../analysis/run_t03.py)负责合并结果。尚未接入 Harbor、Docker、原始 ATIF 或真实模型。
+榜单网站此前已完成 API 发现入口改造，详见[站点基线](#站点基线)。网站历史验收与评测工程的合成样本分别记录。当前仓库的[答案评分器](../benchmarks/api-discovery/tasks/t03-zh-p0/tests/evaluate.py)只读取提交和独立真值，[路径分类器](../analysis/classify_path.py)只读取归一化事件，[回放程序](../analysis/run_t03.py)负责合并结果。Harbor 自检仅验证答案分和产物传递，尚未接入原始 ATIF 或真实模型。
 
-**仍待验证或选择** 的有 Harbor 实际锁定版本、Python 3.15 完整依赖兼容性、可交叉运行的模型和 CLI、网络与浏览器能力、首批预算和观测覆盖率。尚未落地的目录、任务编号、字段和试验规模均为建议值。
+**仍待验证或选择** 的有可交叉运行的模型和 CLI、真实试跑的站点快照、网络与浏览器能力、首批预算和观测覆盖率。尚未落地的目录、任务编号、字段和试验规模均为建议值。
 
 ## 仓库设计
 
@@ -79,7 +105,8 @@ agent-evals/
 │       │       ├── environment/
 │       │       │   └── Dockerfile
 │       │       ├── solution/
-│       │       │   └── solve.sh     # 供 Oracle 自检
+│       │       │   ├── solve.sh     # 供 Oracle 自检
+│       │       │   └── toplist.json # 仅 Oracle 获取的合成原榜副本
 │       │       └── tests/
 │       │           ├── test.sh
 │       │           ├── evaluate.py
@@ -119,9 +146,9 @@ agent-evals/
 | 层 | 当前状态与计划 |
 |---|---|
 | 解释器和工具 | mise 管理 Python 和 uv。[.python-version](../.python-version) 选用 `3.15`。阶段 1 在 Python 3.15.2、uv 0.14.0 上验证通过 |
-| 项目运行时 | uv 基于 mise 的解释器建立根目录 `.venv`，按 [uv.lock](../uv.lock) 同步。现有锁文件仅包含本项目 |
-| 项目形态 | [pyproject.toml](../pyproject.toml) 设置 `package = false`、`python-downloads = "never"` 和 `python-preference = "only-system"`。当前无第三方依赖，测试使用标准库 `unittest` |
-| 后续依赖 | 阶段 2B 计划把 Harbor 作为项目依赖。Ruff 和 pytest 是可选工具，现有离线测试不依赖它们 |
+| 项目运行时 | 根目录 `.venv` 使用 mise 的 Python 3.15.2。[uv.lock](../uv.lock) 锁定 118 个包（含本项目和其他平台的条件依赖），macOS arm64 安装 114 个第三方包，`uv pip check` 通过 |
+| 项目形态 | [pyproject.toml](../pyproject.toml) 设置 `package = false`、`python-downloads = "never"` 和 `python-preference = "only-system"`。离线测试使用标准库 `unittest` |
+| 可选依赖 | `--extra harbor` 安装 [Harbor 0.32.0](https://pypi.org/project/harbor/0.32.0/)，要求 Python ≥ 3.12。原有离线回放和新增的产物复核均可在无第三方包的环境运行 |
 | 沙箱 | Agent CLI、工具及独立评分容器各自记录版本。宿主机的 `uv.lock` 不负责锁定容器里的运行时 |
 
 `only-system` 排除了 uv 托管的解释器，具体是否用了 mise 的 Python 仍需核对。mise 读取 `.python-version` 取决于配置。未启用时显式选择 `python@3.15`，不要擅自改贡献者的全局设置。只有需要单独固定 uv 或增加任务时再考虑 `mise.toml`，避免重复维护 Python 版本。[mise 的 Python 版本文件](https://mise.jdx.dev/lang/python.html) · [uv 解释器配置](https://docs.astral.sh/uv/reference/settings/#python-preference)
@@ -136,30 +163,32 @@ uv --version
 PY="$(mise which python)"
 "$PY" --version
 uv lock --offline --check --python "$PY"
-uv sync --offline --locked --python "$PY"
-uv sync --offline --locked --check --python "$PY"
+uv sync --offline --locked --inexact --python "$PY"
+uv sync --offline --locked --inexact --check --python "$PY"
 uv pip check --offline --python .venv/bin/python
 .venv/bin/python -c 'import os, sys; assert os.path.samefile(sys._base_executable, sys.argv[1])' "$PY"
 uv run --offline --locked python -m unittest -v
 uv run --offline --locked python -m analysis.run_t03
 ```
 
-**阶段 2B 新增 Harbor 时**　以下是后续操作示例，尚未执行。修改依赖后才更新锁文件，检查版本和变更范围。首次解析或同步可能需要联网。
+**复现 Harbor 环境**　首次同步可能需要联网。只在修改依赖后重新生成锁文件。日常离线同步使用 `--inexact` 保留额外安装的 Harbor。
 
 ```sh
 PY="$(mise which python)"
-uv lock --python "$PY"
 uv lock --check --python "$PY"
-uv sync --locked --python "$PY"
-uv sync --locked --check --python "$PY"
+uv sync --locked --extra harbor --python "$PY"
+uv sync --locked --extra harbor --check --python "$PY"
 uv pip check --python .venv/bin/python
 .venv/bin/python -c 'from importlib.metadata import version; print(version("harbor"))'
-uv run --locked harbor --help
+export HARBOR_TELEMETRY=0 LITELLM_LOCAL_MODEL_COST_MAP=True
+uv run --locked --extra harbor harbor --help
+uv run --locked --extra harbor harbor tasks schema
+uv run --locked --extra harbor harbor job schema
 ```
 
 有正确的 `UV_PYTHON` 时可简化成 `uv sync --locked`。Windows 原生环境将虚拟环境入口换成 `.venv\Scripts\python.exe` 并使用对应 Shell 语法。不要提交虚拟环境、机器绝对路径或 PDM 文件。[uv 锁定与同步](https://docs.astral.sh/uv/concepts/projects/sync/) · [uv CLI](https://docs.astral.sh/uv/reference/cli/)
 
-接入时核对 [Harbor 的发布元数据](https://pypi.org/project/harbor/)和锁定版本对 Python 的要求，再验证 Python 3.15 下的完整依赖、当前平台和 Docker 最小任务。如果遇到兼容问题，保留第一个失败包和错误，先分清解析、构建或运行阶段。确实需要改 Python 版本时，在本项目单独调整版本文件、范围和锁文件，保留其他项目现有配置。
+升级时先核对 [Harbor 的发布元数据](https://pypi.org/project/harbor/)和锁定版本对 Python 的要求，再验证完整依赖和 Docker 最小任务。如果遇到兼容问题，保留第一个失败包和错误，先分清解析、构建或运行阶段。确实需要改 Python 版本时，在本项目单独调整版本文件、范围和锁文件，保留其他项目现有配置。
 
 ## 站点基线
 
@@ -257,7 +286,7 @@ uv run --locked harbor --help
 
 ## Harbor 使用
 
-以下内容用于规划阶段 2B 及后续实验。仓库目前尚无 Harbor 任务配置或容器镜像，示例命令须在完成相应准备后使用。
+T03 目前只配置了 [Oracle 和 Nop 自检](../README.md#harbor-自检)，已完成[本机容器验收](#docker-验收记录)。`--dry-run` 仅检查配置和运行前提，实际容器结果需按 Trial 复核。
 
 ### 外层评测与内层 Agent
 
@@ -277,48 +306,32 @@ Harbor 负责创建环境、调度与归档。被测 Harness 负责组织模型�
 
 1. `instruction.md` 只写题目与输出约定。`task.toml` 管超时、资源、网络和产物。`environment/Dockerfile` 准备空白工作目录及各组允许的工具。受控站点可以放在 Compose 的独立服务中，`main` 留给 Agent。[任务结构](https://docs.harborframework.com/tasks/overview) · [多容器环境](https://docs.harborframework.com/tasks/multi-container)
 2. Harbor 按 Agent 配置选择适配器。启动前用不计入被测成绩的独立检查验证站点、GitHub、模型和浏览器是否可达，检查后重建干净会话。某些网络策略会影响原生搜索，供应商托管搜索也可能绕开沙箱内的请求日志。不要忽略工具可用性的差异。[网络策略](https://docs.harborframework.com/tasks/network-policies)
-3. Agent 在沙箱中完成任务，写出 `/app/answer.json`。任务结束后，收集产物并交给评分环境。建议第一版启用独立评分，Agent 镜像不含答案、评分脚本或主机项目挂载。
+3. Agent 在沙箱中完成任务，写出 `/app/answer.json`。任务结束后，Harbor 收集产物并交给独立评分环境。基线没有配置主机项目挂载。
 4. Linux 下由 `tests/test.sh` 启动答案校验，写 `/logs/verifier/reward.json`。代码必须处理缺失或损坏的答案，区分作答失败和评分器异常。评分依赖放在独立镜像或使用已确认可用的标准库。
 5. Trial 完成后，在评测端按 Trial ID 关联答案分、ATIF、HTTP 证据与费用。路径规则稳定后，可考虑用 [自定义 Verifier](https://docs.harborframework.com/jobs/custom-verifiers) 集成。自定义验证器接管验证流程，需显式保留原本的验收逻辑。
 
-建议的 `task.toml` **局部片段**如下。完整配置根据锁定版 Harbor 的任务模板生成。声明产物要放在顶层，独立容器会把文件恢复到原始路径。评分脚本还应检查文件缺失的情形，先用空白基线确认当前版本的产物收集行为。[Artifacts](https://docs.harborframework.com/tasks/artifacts) · [独立评分环境](https://docs.harborframework.com/tasks/separate-verifier)
+**T03 的隔离边界**　[Dockerfile](../benchmarks/api-discovery/tasks/t03-zh-p0/environment/Dockerfile) 用多架构摘要固定 Python 3.15.2 slim 镜像，只准备非 root 用户和空的 `/app`。任务指定 `network_mode = "no-network"`，首次构建和网络策略探测可能需要拉取镜像。运行前检查 `/app` 为空，且 `/tests`、`/solution`、`/fixtures` 和旧分数不存在。检查失败时不要继续计分。[网络策略](https://docs.harborframework.com/tasks/network-policies)
 
-```toml
-artifacts = ["/app/answer.json"]
-
-[verifier]
-environment_mode = "separate"
-```
+Oracle 执行时才上传 `solution/`，通过 `T03_SNAPSHOT` 读取 `/solution/toplist.json`。离线测试逐字节比对该副本与 [fixtures/toplist.json](../benchmarks/api-discovery/fixtures/toplist.json)。Nop 不上传参考解。两次评分均使用同一份 Dockerfile 构建的新容器，镜像 ID 可以不同。Harbor 在评分时才上传 `tests/`。[参考解](https://docs.harborframework.com/tasks/solution) · [独立评分环境](https://docs.harborframework.com/tasks/separate-verifier)
 
 独立评分容器不会自动拿到全部 `/logs/agent/`。若要在容器中评轨迹，确认文件确实存在于 Agent 环境，并按实际版本显式传入。若轨迹由宿主侧在运行后生成，就沿用离线分析，避免评分时读到半份日志。
 
 ### Job 配置、自检与真实运行
 
-下面是第一题的 **Oracle 自检示意**，不含付费模型。Oracle 需要独立参考解 `solution/solve.sh`，由它根据公开样本完成任务。不要让参考解直接复制预期答案。Nop 不执行解题操作，用于检查评分器能否拒绝空白提交。[参考解](https://docs.harborframework.com/tasks/solution) · [Job 配置](https://docs.harborframework.com/jobs/configs)
+基线使用 Task schema 1.4 和 Job schema 2，两个 Agent 各运行一次，并发为 1，自动重试为 0。按 [README](../README.md#harbor-自检) 运行并复核结果。每次使用新 Job 名，保留失败记录。[Job 配置](https://docs.harborframework.com/jobs/configs)
 
-```yaml
-job_name: api-discovery-oracle
-tasks:
-  - path: benchmarks/api-discovery/tasks/t03-zh-p0
-agents:
-  - name: oracle
-n_samples: 1
-n_concurrent_trials: 1
-retry:
-  max_retries: 0
-environment:
-  type: docker
-```
+在 `jobs/<job>/<trial>/` 下按以下顺序查证。目录名对应 `trial_name`，Trial ID 取自 `result.json` 的 `id`。
 
-示例建议保存为 `experiments/baseline/job.yaml`。下面是以后允许构建和运行容器时的操作顺序，按锁定版 CLI 的帮助和 schema 复核。配置检查不会替你验证镜像构建、网站可达性或真实工具表现。首次容器运行仍可能获取镜像和安装依赖。
+| 文件 | 通过条件 |
+|---|---|
+| `result.json` | `config.job_id` 与上级 Job 一致，两个 Trial ID 不同，`verifier_environment_mode=separate`、`reward_valid=true`、`exception_info=null` |
+| `artifacts/manifest.json` | 两组 `/app/answer.sha256` 都须为 `ok`。Oracle 的 `/app/answer.json` 为 `ok`。Nop 缺文件时 Harbor 0.32.0 记录 `failed`，还需核对收集前的状态 |
+| `artifacts/app/` | Oracle 的 `answer.sha256` 与答案文件摘要一致。Nop 必须同时满足记录为 `missing` 和无答案文件 |
+| `verifier/` | `reward.json` 与 Trial 的 `verifier_result.rewards` 和本地重评一致。Oracle 为 1，Nop 为 0 且 `diagnostics.json` 为 `{"reason":"missing_file"}` |
 
-```sh
-uv run --locked harbor job schema
-uv run --locked harbor run --dry-run --config experiments/baseline/job.yaml
-uv run --locked harbor run --config experiments/baseline/job.yaml
-uv run --locked harbor run -p benchmarks/api-discovery/tasks/t03-zh-p0 -a nop -e docker
-uv run --locked harbor view jobs
-```
+[产物收集](https://docs.harborframework.com/jobs/artifact-collection)失败本身不会让 Harbor 停止评分。T03 的 `verifier.collect` 在下载前生成摘要或缺交记录，评分脚本在恢复后核对。传输不一致和评分器异常均不生成奖励。两种故障都可能显示 `RewardFileNotFoundError`，结合 `verifier/test-stdout.txt` 中的 `artifact transfer failed` 或 `grading failed` 分别排查。
+
+该记录由作答容器生成，只用于排查传输问题，不能证明 Agent 没有篡改证据。Harbor 0.32.0 的原生 Regrade 会拒绝清单中标为 `failed` 的必需输入，Nop 漏交可用[本地复核命令](../analysis/check_t03_job.py)检查。升级 Harbor 时重验这些行为。
 
 正式实验另建 Job 文件，每个已验证的组合单列一项 `name` 和 `model_name`，不要把四个组合误写成两对。按实际适配器设置 `kwargs`、推理强度、认证和版本。使用环境注入所需凭据，公开配置不写实际值。按当前文档，`n_samples` 表示每题每组合独立抽样次数，`n_concurrent_trials` 限制同时执行数，`retry.max_retries` 控制异常重试。MVP 建议并发 1、自动重试 0。官方文档可能先于已发布包，锁定后用真实 CLI 核验字段名。[运行 Job](https://docs.harborframework.com/jobs/run-a-job) · [认证与模型解析](https://docs.harborframework.com/agents/agent-auth-resolution)
 

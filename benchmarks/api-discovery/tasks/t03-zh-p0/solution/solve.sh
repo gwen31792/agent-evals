@@ -2,7 +2,7 @@
 set -eu
 
 app_dir=${1:-/app}
-snapshot=${2:-"$(dirname "$0")/../../../fixtures/toplist.json"}
+snapshot=${2:-${T03_SNAPSHOT:-"$(dirname "$0")/../../../fixtures/toplist.json"}}
 
 exec python3 -I - "$snapshot" "$app_dir/answer.json" <<'PY'
 import json

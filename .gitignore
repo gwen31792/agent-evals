@@ -151,6 +151,8 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!.env.example
 .envrc
 .venv
 env/
@@ -221,3 +223,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Harbor runs, unpublished tasks, credentials and unreviewed reports
+jobs/
+trials/
+private/
+credentials/
+credentials.json
+*.pem
+*.key
+/reports/tmp/
