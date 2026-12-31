@@ -443,6 +443,7 @@ class BatchTests(unittest.TestCase):
                          {"manifest.json", "report.md", "summary.json", "trials.jsonl"})
         self.assertEqual(read_json(self.out / "summary.json")["total"]["answers"]["correct"], 8)
         original = (self.out / "report.md").read_bytes()
+        self.assertEqual((self.root / "output.md").read_bytes(), original)
         with patch.object(batch_t03, "audit_attempt", side_effect=self.audit):
             rows = batch_t03.replay(read_json(self.out / "manifest.json"))
             report_t03.write_report(self.out, m, rows)
@@ -467,6 +468,8 @@ class BatchTests(unittest.TestCase):
                 batch_t03.replay(m)
             batch_t03.reassess(self.out, copy)
             self.assertEqual(original, {p.name: p.read_bytes() for p in self.out.iterdir()})
+            self.assertEqual((self.root / "output.md").read_bytes(), original["report.md"])
+            self.assertFalse((self.root / "v2.md").exists())
             second = read_json(copy / "manifest.json")
             self.assertEqual(second["original_inputs"], m["inputs"])
             self.assertEqual(second["original_manifest_sha256"], digest(original["manifest.json"]))
@@ -493,6 +496,7 @@ class BatchTests(unittest.TestCase):
                 self.assertEqual(batch.execute(m, self.out, self.fake), 1)
             self.assertEqual(m["status"], stop)
             self.assertEqual(len(m["attempts"]), 1)
+            self.assertFalse((self.root / f"{stop}.md").exists())
 
     def test_missing_job_or_interruption_preserves_partial_report(self):
         def stop(*args):
@@ -503,6 +507,8 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             batch.execute(m, self.out, stop)
         self.assertEqual(m["status"], "interrupted")
+        self.assertTrue((self.out / "report.md").is_file())
+        self.assertFalse((self.root / "output.md").exists())
         result = read_json(self.out / "summary.json")
         self.assertEqual(result["total"]["pending"], 1)
         self.assertIsNone(result["groups"][0]["rank"])

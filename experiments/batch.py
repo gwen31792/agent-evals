@@ -150,8 +150,9 @@ def execute(manifest, directory, run_one):
         if len(rows) < len(manifest["attempts"]):
             attempt = manifest["attempts"][-1]
             rows.append(audit_attempt(attempt, slot_config(manifest, attempt)))
-        write_report(directory, manifest, rows)
-        print(f"{manifest['status']} · {directory / 'report.md'}")
+        final = directory.with_name(f"{directory.name}.md") if manifest["status"] == "complete" else None
+        write_report(directory, manifest, rows, final_path=final)
+        print(f"{manifest['status']} · {final or directory / 'report.md'}")
     return 0 if manifest["status"] == "complete" else 1
 
 

@@ -255,12 +255,14 @@ def save_json(path, value):
     save(path, json.dumps(value, allow_nan=False, ensure_ascii=False, indent=2) + "\n")
 
 
-def write_report(directory, manifest, rows):
+def write_report(directory, manifest, rows, *, final_path=None):
     summary = leaderboard(manifest["agents"], rows)
     report = markdown(summary, rows, manifest)
     save_json(directory / "summary.json", summary)
     save(directory / "trials.jsonl", "".join(json.dumps(r, allow_nan=False, ensure_ascii=False) + "\n" for r in rows))
     save(directory / "report.md", report)
+    if final_path is not None:
+        save(final_path, report)
     return summary
 
 

@@ -224,7 +224,11 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Harbor runs, unpublished tasks, credentials and unreviewed reports
+# Only completed T03 batches export a top-level Markdown report.
+/reports/*
+!/reports/t03-????????T??????Z-????????.md
+
+# Harbor runs, unpublished tasks and credentials
 jobs/
 trials/
 private/
@@ -232,4 +236,3 @@ credentials/
 credentials.json
 *.pem
 *.key
-/reports/

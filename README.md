@@ -6,7 +6,7 @@
 
 ## T03 排行榜
 
-2026-12-30，七组模型与 CLI 在同一份[固定榜单](benchmarks/api-discovery/fixtures/toplist.json)上各跑两轮，**14 次全部答对，平均流程吻合度为 78.6%**。下表采用 v3 规则离线重评。每组只有两次作答，结果仅代表本批次。
+2026-12-30，七组模型与 CLI 在同一份[固定榜单](benchmarks/api-discovery/fixtures/toplist.json)上各跑两轮，**14 次全部答对，平均流程吻合度为 78.6%**。下表采用 [v3 离线重评结果](reports/t03-20261230T144019Z-7dc21e54.md)。每组只有两次作答，结果仅代表本批次。
 
 | 名次 | 配置 `--agent` | 模型 | CLI | 流程吻合度 | 可确认写入来源 | 平均作答时间 |
 |---:|---|---|---|---:|---:|---:|
@@ -119,7 +119,9 @@ uv run --offline --locked --inexact python -m analysis.check_t03_http "jobs/$job
 
 ## 复核报告
 
-每个批次的 [报告](docs/t03-report-example.md) `report.md`、汇总 `summary.json`、逐次明细 `trials.jsonl` 和清单 `manifest.json` 都在 `reports/<批次名>/`。复核需要保留对应版本的代码、`jobs/` 原始记录和批次目录。运行产物默认不入库，分享前请检查日志及凭据。
+**每个批次只提交一份最终报告 `reports/<批次名>.md`。** 正式批次完成后自动生成。中断、提前停止或待核对的批次只保留本地记录。
+
+Git 会忽略 `reports/<批次名>/` 下的原始报告、清单、汇总、逐次明细和重评结果，也会忽略 `jobs/` 下的原始记录。离线复核需要保留这两个目录和对应版本的代码。
 
 将下方占位符换成本机目录。以下命令只读本地证据，无需 Docker、模型或密钥。
 
@@ -131,4 +133,4 @@ uv run --offline --locked --inexact python -m analysis.batch_t03 reports/BATCH_N
 uv run --offline --locked --inexact python -m analysis.summarize_t03 jobs/JOB_NAME --markdown
 ```
 
-[批次复核](analysis/batch_t03.py)会校验输入、Job 与 Trial 身份及答案分。只需按相同规则更新原目录中的报告时，可省略 `--reassess-paths` 及其目录参数。
+[批次复核](analysis/batch_t03.py)会校验输入、Job 与 Trial 身份及答案分。省略 `--reassess-paths` 及其目录参数可按相同规则更新原目录中的报告。复核和重评都不会覆盖最终报告。决定采用重评结果时，用 `cp reports/BATCH_NAME/review/report.md reports/BATCH_NAME.md` 替换同一份最终报告。
