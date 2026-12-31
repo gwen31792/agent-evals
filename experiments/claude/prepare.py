@@ -19,4 +19,4 @@ def prepare(destination=DESTINATION):
 
 
 if __name__ == "__main__":
-    print(f"{DESTINATION}  snapshot_sha256={prepare()}")
+    print(prepare())

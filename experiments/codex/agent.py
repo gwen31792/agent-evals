@@ -4,16 +4,16 @@ import json
 import os
 import shlex
 import time
-from urllib.parse import urlsplit
 
 from harbor.agents.installed.codex import Codex
 from harbor.models.task.config import NetworkPolicy
 
+from experiments.native import allowed_hosts
 from .prepare import HERE, VERSION
 
 
 def answer_policy():
-    return NetworkPolicy(network_mode="allowlist", allowed_hosts=["api.openai.com"])
+    return NetworkPolicy(network_mode="allowlist", allowed_hosts=allowed_hosts("api.openai.com"))
 
 
 async def execute(environment, command, timeout=20):
@@ -26,8 +26,6 @@ async def execute(environment, command, timeout=20):
 async def clean_container(environment):
     if environment.network_policy != answer_policy():
         raise RuntimeError("unexpected network policy before Codex execution")
-    # The archive shares the network namespace (and hostname) with main.
-    # The mount namespace distinguishes their filesystems.
     return await execute(environment, """
         test "$PWD" = /app && test -z "$(ls -A /app)" &&
         test ! -e /installed-agent/codex-home && test ! -e /tmp/codex-secrets &&
@@ -86,6 +84,6 @@ class CheckedCodex(Codex):
             if self._base_url or self._extra_env:
                 raise RuntimeError("unexpected live endpoint or credential overrides")
             fill_auth()
-        elif urlsplit(self._base_url or "").hostname != "127.0.0.1":
+        else:
             raise RuntimeError("use experiments.codex.run --run for a live trial")
         await super().run(instruction=instruction, environment=environment, context=context)

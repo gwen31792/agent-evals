@@ -1,48 +1,86 @@
-"""Shared T03 task isolation, credentials and standalone checks for native CLIs."""
+"""Shared production task isolation, credentials and standalone checks for native CLIs."""
 
 import asyncio
 import json
 import os
+import shutil
 import uuid
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from experiments.pilot import prepare as pilot
+from . import questions, reference
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def stage(directory, *, host):
-    snapshot = pilot.stage(directory)
-    config = directory / "task.toml"
-    # Harbor runs the health check and agent.setup() under the baseline.
-    # agent.run() needs an explicit override: extra_allowed_hosts alone
-    # cannot tighten a public baseline.
-    text = pilot.replace_once(
-        config.read_text(encoding="utf-8"), 'network_mode = "no-network"', 'network_mode = "public"',
-    )
-    text = pilot.replace_once(
-        text, '[agent]\nuser = "agent"\ntimeout_sec = 60',
-        '[agent]\nuser = "agent"\ntimeout_sec = 300\n'
-        f'network_mode = "allowlist"\nallowed_hosts = ["{host}"]',
-    )
-    # A separate verifier otherwise inherits the public setup policy.
-    text = pilot.replace_once(text, "[verifier]\n", '[verifier]\nnetwork_mode = "no-network"\n')
-    config.write_text(text + """
-[verifier.environment]
-network_mode = "no-network"
-workdir = "/app"
-cpus = 1
-memory_mb = 512
-""", encoding="utf-8")
-    return snapshot
+def allowed_hosts(provider_host):
+    if provider_host not in ("api.openai.com", "openrouter.ai"):
+        raise ValueError("unrecognized inference host")
+    return [questions.HOST, provider_host]
 
 
-def prepare_task(destination, host):
-    return pilot.prepare(destination, build=lambda directory: stage(directory, host=host))
+def prepare_task(destination, host, *, code="t03", grading=None):
+    """Only the verifier receives expected.json. Installation probes have no answer key."""
+    allowed_hosts(host)
+    if grading is not None and grading.task != code:
+        raise ValueError("wrong grading reference")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as tmp:
+        staged = Path(tmp) / questions.task_name(code)
+        for name in ("task.toml", "environment/Dockerfile", "tests/test.sh", "tests/evaluate.py"):
+            target = staged / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(questions.TEMPLATE / name, target)
+        (staged / "instruction.md").write_text(questions.instruction(code), encoding="utf-8")
+        if grading is not None:
+            (staged / "tests/expected.json").write_bytes(grading.truth)
+        if destination.is_symlink():
+            raise ValueError("unexpected task symlink")
+        if not destination.exists():
+            staged.rename(destination)
+        else:
+            def contents(directory):
+                files = {}
+                for path in directory.rglob("*"):
+                    if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                        raise ValueError(f"unexpected task file: {path}")
+                    if path.is_file():
+                        files[path.relative_to(directory)] = (path.read_bytes(), path.stat().st_mode & 0o111)
+                return files
+
+            if contents(staged) != contents(destination):
+                raise ValueError(f"move the previous task aside before staging: {destination}")
+    return destination
+
+
+def live_task(code, host, grading):
+    if grading is None:
+        grading = reference.capture(code)
+    path = reference.task_path(grading.pin)
+    prepare_task(ROOT / path, host, code=code, grading=grading)
+    return path, grading
+
+
+def validate_plan(job, host, code):
+    """Validate Harbor task, verifier and merged egress policies without creating an environment."""
+    from harbor.models.job.config import JobConfig
+    from harbor.models.task.task import Task
+    from harbor.models.task.verifier_mode import resolve_task_verifier_mode
+    from harbor.trial.network_policy import resolve_trial_network_plan
+
+    with TemporaryDirectory() as tmp:
+        directory = prepare_task(Path(tmp) / questions.task_name(code), host, code=code)
+        task = Task(directory)
+        config = JobConfig.model_validate(job | {"tasks": [{"path": str(directory)}]})
+        check_policies(resolve_trial_network_plan(
+            task.config, config.agents[0], config.environment, config.verifier, None,
+            verifier_mode=resolve_task_verifier_mode(task.config),
+        ), host)
+    return 0
 
 
 def harbor_env():
-    # Neither the installer nor the offline fixture should inherit credentials
+    # Neither the installer nor the CLI probe should inherit credentials
     # or endpoint overrides from the interactive shell.
     env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "DOCKER_HOST",
                                       "DOCKER_CONTEXT", "DOCKER_CONFIG") if k in os.environ}
@@ -65,7 +103,7 @@ def local_key(name):
 def check_policies(plan, host):
     expected = {
         "agent_env_baseline": ("public", []),
-        "agent_phase": ("allowlist", [host]),
+        "agent_phase": ("allowlist", allowed_hosts(host)),
         "verifier_env_baseline": ("no-network", []),
         "verifier_phase": ("no-network", []),
     }

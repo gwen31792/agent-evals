@@ -1,11 +1,11 @@
 """One T03 Claude Code calibration. Only --run uses the local API key."""
 
 from experiments.openrouter.run import launch, main
-from .prepare import HARNESS, prepare
+from .prepare import HARNESS
 
 
 def run(live=False, smoke_only=False):
-    return launch(HARNESS, prepare, live=live, smoke_only=smoke_only)
+    return launch(HARNESS, live=live, smoke_only=smoke_only)
 
 
 if __name__ == "__main__":

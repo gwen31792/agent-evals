@@ -226,7 +226,7 @@ def json_producer(cmd, kind, value, endpoint):
     return bool(re.search(re.escape(endpoint) + r"""(?=[?\s'"]|$)""", request))
 
 
-def post_comparison(cmd, output):
+def post_comparison(cmd, output, url):
     """Find a comparison of the submitted rows with a fresh API projection."""
     parsed = _python(cmd)
     if not parsed or len(parsed[1]) > 32768 or not output.strip():
@@ -242,7 +242,8 @@ def post_comparison(cmd, output):
     def origin(expr):
         if _file(expr) in ("/app/answer.json", "answer.json", "./answer.json"):
             return {answer}
-        if _call(expr) in ("urllib.request.urlopen", "urlopen"):
+        if (_call(expr) in ("urllib.request.urlopen", "urlopen") and expr.args
+                and isinstance(expr.args[0], ast.Constant) and expr.args[0].value == url):
             return {api}
         if _call(expr) == "json.load" and expr.args:
             return origin(expr.args[0])

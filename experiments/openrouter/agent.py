@@ -15,7 +15,7 @@ from .config import HOST, PLACEHOLDER
 
 
 def policy():
-    return NetworkPolicy(network_mode="allowlist", allowed_hosts=[HOST])
+    return NetworkPolicy(network_mode="allowlist", allowed_hosts=native.allowed_hosts(HOST))
 
 
 async def execute(environment, command, timeout=20):
@@ -27,7 +27,7 @@ async def execute(environment, command, timeout=20):
 
 async def identity(environment):
     if environment.network_policy != policy():
-        raise RuntimeError("expected OpenRouter-only egress")
+        raise RuntimeError("unexpected production egress policy")
     return await execute(environment, """
         test "$PWD" = /app && test -z "$(ls -A /app)" &&
         test -z "$OPENAI_API_KEY$OPENROUTER_API_KEY$ANTHROPIC_API_KEY$ANTHROPIC_AUTH_TOKEN" &&

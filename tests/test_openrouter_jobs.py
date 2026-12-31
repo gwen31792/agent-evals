@@ -11,14 +11,12 @@ from unittest.mock import patch
 
 from analysis.check_t03_job import TASK, read_json
 from analysis.check_t03_openrouter import check_job, check_kimi_models, matches_prompt
-from analysis.run_t03 import FIXTURES
+from experiments import questions, reference
 from experiments.native import harbor_env
 from experiments.openrouter.profiles import CLAUDE, DEEPSEEK, GEMINI, GLM, KIMI, QWEN
 from experiments.openrouter.config import PLACEHOLDER
-from experiments.pilot.archive import Archive, digest
-from experiments.pilot.prepare import ORIGIN
 from tests.test_codex import instant, lines
-from tests.test_harbor import COLLECT, verify, write_json
+from tests.test_harbor import COLLECT, grading, verify, write_json
 
 
 def agy_message(prompt, model):
@@ -73,7 +71,7 @@ class EvidenceTests(unittest.TestCase):
         self.trial = self.job / "trial"
         self.logs = self.trial / "agent"
         self.logs.mkdir(parents=True)
-        self.prompt = (TASK / "instruction.md").read_text().replace("ehentai-toplist-archive.com", ORIGIN)
+        self.prompt = (TASK / "instruction.md").read_text()
 
     def native(self, profile, model, version):
         if profile == CLAUDE:
@@ -153,19 +151,16 @@ class EvidenceTests(unittest.TestCase):
             ])
         return native
 
-    def fixture(self, profile, pin=None):
+    def fixture(self, profile, code="t03"):
         from harbor.agents.factory import AgentFactory
         from harbor.models.agent.context import AgentContext
         from harbor.models.job.config import JobConfig
 
         config = profile.load_job()
-        if pin is not None:
-            import yaml
-            from experiments.snapshots import prepare_config
-
-            staging = Path(self.enterContext(TemporaryDirectory()))
-            config = yaml.safe_load(prepare_config(config, pin, staging).read_bytes())
-            task_dir = staging / config["tasks"][0]["path"]
+        self.grading = grading(code)
+        self.grading.save(self.job)
+        config["tasks"] = [{"path": reference.task_path(self.grading.pin)}]
+        self.prompt = questions.instruction(code)
         job = JobConfig.model_validate(config)
         version = job.agents[0].kwargs["version"]
         model = job.agents[0].model_name.removeprefix("openrouter/")
@@ -179,7 +174,8 @@ class EvidenceTests(unittest.TestCase):
         context = AgentContext()
         agent.populate_context_post_run(context)
         self.assertTrue((self.logs / "trajectory.json").is_file())
-        task = {"path": config["tasks"][0]["path"], "name": TASK.name, "digest": "sha256:" + "a" * 64}
+        path = config["tasks"][0]["path"]
+        task = {"path": path, "name": Path(path).name, "digest": "sha256:" + "a" * 64}
         locked = {"agent": job.agents[0].model_dump(mode="json", exclude_none=True), "task": task}
         write_json(self.trial / "lock.json", locked)
         write_json(self.job / "lock.json", {"trials": [locked], "retry": {"max_retries": 0}, "n_concurrent_trials": 1})
@@ -196,40 +192,23 @@ class EvidenceTests(unittest.TestCase):
                 "evals": {f"{profile.harness}__{model}__adhoc": group}},
         })
         write_json(self.trial / "result.json", {
-            "id": "id", "task_name": TASK.name, "trial_name": "trial", "reward_valid": True, "exception_info": None,
+            "id": "id", "task_name": task["name"], "trial_name": "trial", "reward_valid": True, "exception_info": None,
             "verifier_environment_mode": "separate", "verifier_result": {"rewards": {"correct": 1}},
             "config": locked | {"job_id": "job", "trial_name": "trial", "environment": {"type": "docker"}},
             "agent_info": agent.to_agent_info().model_dump(), "agent_result": context.model_dump(),
             "started_at": instant(0), "finished_at": instant(7),
             "agent_execution": {"started_at": instant(2), "finished_at": instant(6)},
         })
-        (self.trial / "trial.log").write_text("Healthcheck passed\nCollect hook in service 'main' completed\n"
-                                              "Main service stopped\nCollecting sidecar artifacts from services: ['archive']\n")
         artifacts = self.trial / "artifacts"
         app = artifacts / "app"
         app.mkdir(parents=True)
-        answer = task_dir / "tests/expected.json" if pin else FIXTURES / "answers/correct.json"
-        shutil.copy(answer, app / "answer.json")
+        (app / "answer.json").write_bytes(self.grading.truth)
         subprocess.run(["sh", "-c", COLLECT], cwd=app, check=True)
-        if pin:
-            subprocess.run([task_dir / "tests/test.sh", app, self.trial / "verifier"], check=True,
-                           env={**os.environ, "T03_RECEIPT": str(app / "answer.sha256")})
-            site = Archive((task_dir / "environment/archive/toplist.json").read_bytes())
-        else:
-            verify(app, self.trial / "verifier").check_returncode()
-            site = Archive((FIXTURES / "toplist.json").read_bytes())
-        status, media, body, _ = site.render("/healthz", {})
-        (artifacts / "archive").mkdir()
-        lines(artifacts / "archive/requests.jsonl", [{
-            "instance": "a" * 32, "request_id": "1" * 32, "snapshot_sha256": site.sha256, "started_at": instant(1),
-            "path": "/healthz", "params": {}, "method": "GET", "status": status, "bytes": len(body),
-            "media_type": media, "response_sha256": digest(body),
-        }])
+        verify(app, self.trial / "verifier", self.grading).check_returncode()
         write_json(artifacts / "manifest.json", [
             {"source": f"/app/{name}", "destination": f"artifacts/app/{name}", "type": "file", "status": "ok"}
             for name in ("answer.json", "answer.sha256")
-        ] + [{"service": "archive", "source": "/tmp/requests.jsonl", "destination": "artifacts/archive/requests.jsonl",
-              "type": "file", "status": "ok"}])
+        ])
         return native
 
     def verify_routed_fixture(self, profile):
@@ -255,16 +234,16 @@ class EvidenceTests(unittest.TestCase):
         self.enterContext(patch.object(batch_t03, "JOBS", root))
         self.enterContext(patch("builtins.print"))
 
-        def synthetic_job(name, on_job, meter, snapshot):
+        def synthetic_job(name, on_job, meter, ref):
             self.assertEqual(name, "kimi")
             self.assertIsNone(meter)
             on_job(job)
             shutil.copytree(self.job, job)
             return 0
 
-        manifest = batch.plan(["kimi"], 1, 1, measure=False, fixed=True)
+        manifest = batch.plan(["kimi"], 1, 1, measure=False)
         directory = root / "report"
-        self.assertEqual(batch.execute(manifest, directory, synthetic_job), 0)
+        self.assertEqual(batch.execute(manifest, directory, synthetic_job, grading=self.grading), 0)
         row, = batch_t03.replay(manifest)
         self.assertEqual((row["status"], row["correct"], row["path_match"]), ("valid", 1, None))
         self.assertEqual(row["agent_seconds"], 4)
@@ -276,7 +255,7 @@ class EvidenceTests(unittest.TestCase):
         result_path = job / "trial/result.json"
         result = read_json(result_path)
         write_json(result_path, result | {"exception_info": {"exception_type": "VerifierTimeoutError"}})
-        excluded = batch_t03.audit_attempt(attempt, manifest["agents"]["kimi"])
+        excluded = batch_t03.audit_attempt(attempt, batch_t03.slot_config(manifest, attempt))
         self.assertEqual((excluded["status"], excluded["correct"]), ("excluded", 1))
         write_json(result_path, result | {"id": "wrong-id"})
         with self.assertRaisesRegex(ValueError, "trial_id"):
@@ -289,25 +268,46 @@ class EvidenceTests(unittest.TestCase):
             check_job(self.job)
 
     def test_round_specific_harbor_job_offline_without_staged_files(self):
+        self.check_round_job("t03")
+
+    def test_series_job_replay_and_report(self):
+        self.check_round_job("t10")
+
+    def check_round_job(self, code):
         from analysis import batch_t03
         from experiments import batch
 
-        manifest = batch.plan(["kimi"], 1, 10, measure=False)
-        self.fixture(KIMI, manifest["snapshots"][0])
+        manifest = batch.plan(["kimi"], 1, 10, measure=False, task=code)
+        self.fixture(KIMI, code)
         root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(batch_t03, "JOBS", root))
         self.enterContext(patch("builtins.print"))
 
-        def simulate(name, on_job, meter, snapshot):
-            self.assertEqual(snapshot, manifest["snapshots"][0])
-            dest = root / "t03-kimi-20260101T000000Z-abcdef12"
+        def simulate(name, on_job, meter, ref):
+            self.assertEqual(ref.pin, manifest["reference"])
+            dest = root / f"{code}-kimi-20260101T000000Z-abcdef12"
             on_job(dest)
             shutil.copytree(self.job, dest)
             return 0
 
-        self.assertEqual(batch.execute(manifest, root / "report", simulate), 0)
+        self.assertEqual(batch.execute(manifest, root / "report", simulate, grading=self.grading), 0)
         row, = batch_t03.replay(manifest)
-        self.assertEqual((row["correct"], row["snapshot_sha256"]), (1, manifest["snapshots"][0]["sha256"]))
+        self.assertEqual((row["correct"], row["reference_sha256"]), (1, manifest["reference"]["sha256"]))
+        report = (root / "report.md").read_text()
+        self.assertTrue(report.startswith("# " + code.upper()))
+        if code != "t03":
+            self.assertEqual(row["task"], manifest["task"])
+            self.assertIn("## 答案正确率", report)
+            self.assertIn("1/1 | 100.0%", report)
+            self.assertNotIn("T03 中文", report)
+            atif = self.logs / "trajectory.json"
+            data = read_json(atif)
+            for step in data["steps"]:
+                if step["source"] == "user":
+                    step["message"] = (TASK / "instruction.md").read_text()
+            write_json(atif, data)
+            with self.assertRaisesRegex(ValueError, "prompt"):
+                check_job(self.job)
 
     def test_kimi_wire_request_must_match_model(self):
         native, original = self.verify_routed_fixture(KIMI)
@@ -338,7 +338,7 @@ class EvidenceTests(unittest.TestCase):
     def test_claude_replay_and_hidden_fallback(self):
         native = self.fixture(CLAUDE)
         report = check_job(self.job)
-        self.assertEqual((report["correct"], report["tool_calls"], report["path"]), (1, 1, "unknown"))
+        self.assertEqual((report["correct"], report["tool_calls"]), (1, 1))
         native.write_text(native.read_text().replace("anthropic/claude-opus-5.6", "wrong-model"))
         with self.assertRaisesRegex(ValueError, "fallback"):
             check_job(self.job)

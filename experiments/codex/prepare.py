@@ -7,7 +7,7 @@ from experiments.native import ROOT, prepare_task
 
 HERE = Path(__file__).resolve().parent
 HOST = "api.openai.com"
-DESTINATION = ROOT / "private/codex-auto" / TASK.name
+DESTINATION = ROOT / "private/preflight/codex-auto" / TASK.name
 MODEL = "gpt-6.3-astra"
 VERSION = "0.180.0"
 ADAPTER = "experiments.codex.agent:CheckedCodex"
@@ -18,4 +18,4 @@ def prepare(destination=DESTINATION):
 
 
 if __name__ == "__main__":
-    print(f"{DESTINATION}  snapshot_sha256={prepare()}")
+    print(prepare())

@@ -1,4 +1,4 @@
-"""Count paths and answers separately for explicitly selected single-trial T03 model jobs."""
+"""Count paths and answers separately for explicitly selected production jobs."""
 
 import argparse
 import json
@@ -7,23 +7,25 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import fmean
 
-from experiments.snapshots import generate
+from experiments import reference
+from experiments.questions import task_code, task_name
 from .check_t03_codex import check_job as check_codex
-from .check_t03_http import read_lines, single_trial, timestamp
+from .evidence import read_lines, single_trial, timestamp
 from .check_t03_job import read_json
 from .check_t03_openrouter import check_job as check_openrouter
 from .classify_path import classify_path, path_counts
 from .observe_t03 import infer_path, measure_process
 
 
-def reviewed_path(job, trial_id, trial, archive=None):
+def reviewed_path(job, trial_id, trial, grading=None, code="t03"):
     """Use only this trial's normalized observations, never a saved score or combined flag."""
     path = job / "reviewed-events.jsonl"
     if not path.exists():
-        inferred = infer_path(trial, archive) if trial else None
+        inferred = infer_path(trial, grading) if trial else None
         return inferred, "auto" if inferred and inferred["path_known"] else "pending"
     trial, = read_lines(path)
-    if trial["trial_id"] != trial_id or trial["prompt"] != "P0":
+    if (trial["trial_id"] != trial_id or trial["prompt"] != "P0"
+            or trial.get("task", task_name("t03")) != task_name(code)):
         raise ValueError("path review belongs to a different trial or prompt")
     value = classify_path(trial)
     if trial.get("complete") is True:
@@ -65,18 +67,20 @@ def read_trial(job):
     check = check_codex if info["name"] == "codex" else check_openrouter
     report = check(job)
     error = report.get("infrastructure_error")
+    code = task_code(result.get("task_name", task_name("t03")))
     path, status = None, "excluded"
     if not error:
         try:
             task = result.get("config", {}).get("task", {}).get("path", "")
-            archive = generate(task.split("/")[2]).archive() if task.startswith("private/rounds/") else None
-            path, status = reviewed_path(job, report["trial_id"], trial, archive)
+            grading = reference.load(job, task) if trial else None
+            path, status = reviewed_path(job, report["trial_id"], trial, grading, code)
         except (AttributeError, KeyError, OSError, TypeError, ValueError, RecursionError):
             # A damaged annotation cannot invalidate a verified answer.
             print(f"{job}: invalid path evidence", file=sys.stderr)
             status = "invalid_review"
     path = path or {}
     return {
+        "task": task_name(code), "reference_sha256": report.get("reference_sha256"),
         "job_id": report["job_id"], "trial_id": report["trial_id"],
         "model": report["model"], "provider": info["model_info"]["provider"],
         "harness": info["name"], "version": info["version"],
@@ -132,6 +136,8 @@ def summarize_jobs(jobs):
         trials.append(row)
         key = (row["model"], row["harness"], row["version"], row["provider"])
         groups[key].append(row)
+    if len({(r["task"], r.get("reference_sha256")) for r in trials}) > 1:
+        raise ValueError("summarize each question and reference separately")
     return {
         "total": summarize(trials),
         "groups": [
@@ -156,7 +162,7 @@ def main():
     try:
         report = summarize_jobs(args.jobs)
     except (KeyError, OSError, TypeError, ValueError) as exc:
-        parser.exit(1, f"T03 summary failed: {exc}\n")
+        parser.exit(1, f"production summary failed: {exc}\n")
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
         return

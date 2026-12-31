@@ -9,11 +9,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from experiments import native
 from experiments.native import ROOT, harbor_env
-from .config import PLACEHOLDER
+from .config import HOST, PLACEHOLDER
 
 
-def launch(profile, prepare, *, live=False, smoke_only=False, on_job=None, meter=None, snapshot=None):
+def launch(profile, *, live=False, smoke_only=False, on_job=None, meter=None, task="t03", grading=None):
     if live and smoke_only:
         raise ValueError("select either --run or --smoke")
     checked = profile.load_job()
@@ -24,19 +25,15 @@ def launch(profile, prepare, *, live=False, smoke_only=False, on_job=None, meter
                               cwd=ROOT, env=env).returncode
 
     config = profile.job_path
-    if snapshot is not None:
-        from experiments.snapshots import prepare_config
-        config = prepare_config(checked, snapshot, ROOT)
-    else:
-        prepare()
-    job_name = f"t03-{name}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
+    if not live:
+        return native.validate_plan(checked, HOST, task)
+    path, grading = native.live_task(task, HOST, grading)
+    job_name = f"{task}-{name}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     job = ROOT / "jobs" / job_name
     if job.exists() or job.is_symlink():
         raise FileExistsError(job)
     command = [Path(sys.executable).with_name("harbor"), "run", "--config",
-               config.relative_to(ROOT), "--job-name", job_name]
-    if not live:
-        return subprocess.run([*command, "--dry-run"], cwd=ROOT, env=env).returncode
+               config.relative_to(ROOT), "--path", path, "--job-name", job_name]
 
     print(f"Job: jobs/{job_name}", flush=True)
     # Token and optional usage baseline stay in this host-only temporary directory.
@@ -49,6 +46,8 @@ def launch(profile, prepare, *, live=False, smoke_only=False, on_job=None, meter
         if on_job:
             on_job(job)
         result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True)
+        if job.is_dir():
+            grading.save(job)
         if not auth.is_file() or not (key := auth.read_bytes()):
             raise RuntimeError("Harbor stopped before key injection. Check the private setup logs and .env")
         if any(key in p.read_bytes() for p in job.rglob("*") if not p.is_symlink() and p.is_file()):

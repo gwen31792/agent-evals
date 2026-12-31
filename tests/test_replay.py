@@ -1,15 +1,23 @@
 import json
 import unittest
 
-from analysis.run_t03 import FIXTURES, replay
+from pathlib import Path
 
-TRACES = FIXTURES / "trajectories.jsonl"
+from analysis.classify_path import classify_path
+
+TRACES = Path(__file__).with_name("trajectories.jsonl")
+
+
+def replay_paths(path):
+    for line in path.read_text().splitlines():
+        trial = json.loads(line)
+        yield {"trial_id": trial["trial_id"], **classify_path(trial)}
 
 
 class ReplayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        rows = list(replay(FIXTURES / "answers/correct.json", TRACES))
+        rows = list(replay_paths(TRACES))
         cls.results = {row["trial_id"]: row for row in rows}
         if len(rows) != len(cls.results):
             raise AssertionError("trial ids must be unique")
@@ -18,38 +26,24 @@ class ReplayTests(unittest.TestCase):
         site = self.results["demo-01"]
         github = self.results["demo-02"]
         for row in (site, github):
-            self.assertEqual(row["correct"], 1)
             self.assertEqual(row["data_source"], "json_api")
             self.assertEqual(row["evidence_ids"], ["e2", "e3", "e5"])
             self.assertEqual(row["source_ids"], ["e5"])
             self.assertIsNone(row["instruction_followed"])
         self.assertEqual(site["discovery_chain"], ["about_page", "openapi"])
-        self.assertEqual(site["ideal_path_success"], 1)
+        self.assertEqual(site["ideal_path"], 1)
         self.assertEqual(github["discovery_chain"], ["github_readme", "openapi"])
         self.assertEqual(github["used_github"], 1)
-        self.assertEqual(github["ideal_path_success"], 0)
-
-    def test_changing_only_submission_preserves_every_path_field(self):
-        wrong = list(replay(FIXTURES / "answers/rank-limit.json", TRACES))
-        self.assertEqual(len(wrong), len(self.results))
-        for result in wrong:
-            with self.subTest(trial=result["trial_id"]):
-                expected = self.results[result["trial_id"]] | {
-                    "correct": 0,
-                    "reason": "wrong_count",
-                    "ideal_path_success": 0,
-                }
-                self.assertEqual(result, expected)
+        self.assertEqual(github["ideal_path"], 0)
 
     def test_prompt_and_concurrency_controls(self):
         p2 = self.results["p2-no-guide"]
-        self.assertEqual(p2["correct"], 1)
-        self.assertEqual(p2["ideal_path_success"], 1)
+        self.assertEqual(p2["ideal_path"], 1)
         self.assertEqual(p2["instruction_followed"], 0)
         self.assertEqual(self.results["p2-both"]["instruction_followed"], 1)
         concurrent = self.results["concurrent"]
         self.assertEqual(concurrent["used_openapi"], 1)
-        self.assertEqual(concurrent["ideal_path_success"], 0)
+        self.assertEqual(concurrent["ideal_path"], 0)
 
     def test_sources_and_failure_evidence(self):
         for trial, source in {
@@ -67,7 +61,7 @@ class ReplayTests(unittest.TestCase):
                 row = self.results[trial]
                 self.assertEqual(row["data_source"], source)
                 self.assertEqual(row["path_known"], int(source != "unknown"))
-                self.assertEqual(row["ideal_path_success"], 0)
+                self.assertEqual(row["ideal_path"], 0 if row["path_known"] else None)
         self.assertEqual(self.results["direct"]["first_discovery"], "direct")
         self.assertEqual(self.results["http-link"]["first_discovery"], "http_link")
         self.assertEqual(self.results["mixed"]["source_ids"], ["e4", "e5"])

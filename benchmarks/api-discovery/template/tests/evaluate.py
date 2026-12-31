@@ -1,4 +1,4 @@
-"""Grade one T03 submission against a frozen answer, without network or trace data."""
+"""Grade one submission against a frozen answer, without network or trace data."""
 
 import argparse
 import json
@@ -48,7 +48,7 @@ def evaluate(answer: Path, expected: Path = EXPECTED) -> dict[str, int | str]:
     # A broken reference or an I/O failure is a grading error, never an agent score.
     truth = read_rows(expected)
     if len(truth) > 10:
-        raise ValueError("T03 reference has more than ten rows")
+        raise ValueError("reference has more than ten rows")
     try:
         submitted = read_rows(answer)
     except FileNotFoundError:

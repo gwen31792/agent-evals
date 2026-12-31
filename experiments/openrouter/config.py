@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from analysis.check_t03_job import TASK
-from experiments.native import ROOT
+from experiments.native import ROOT, allowed_hosts
 
 HOST = "openrouter.ai"
 PLACEHOLDER = "t03-no-live-credential"
@@ -28,11 +28,11 @@ class Harness:
 
         return prepare_task(destination or self.destination, HOST)
 
-    def run(self, live=False, smoke_only=False, *, on_job=None, meter=None, snapshot=None):
+    def run(self, live=False, smoke_only=False, *, on_job=None, meter=None, task="t03", grading=None):
         from .run import launch
 
-        return launch(self, self.prepare, live=live, smoke_only=smoke_only, on_job=on_job, meter=meter,
-                      snapshot=snapshot)
+        return launch(self, live=live, smoke_only=smoke_only, on_job=on_job, meter=meter,
+                      task=task, grading=grading)
 
     @property
     def job_path(self):
@@ -40,7 +40,7 @@ class Harness:
 
     @property
     def destination(self):
-        return ROOT / "private" / self.here.name / TASK.name
+        return ROOT / "private/preflight" / self.here.name / TASK.name
 
     def check_agent(self, agent):
         """Check both static YAML and saved Harbor records without loading credentials."""
@@ -61,7 +61,7 @@ class Harness:
             or not re.fullmatch(f"openrouter/{self.vendor}/[a-z0-9.-]+", agent.get("model_name", ""))
             or agent.get("base_url") != self.base_url or agent.get("model_api_format") != self.protocol
             or agent.get("model_api_key_name") != "OPENROUTER_API_KEY"
-            or agent.get("extra_allowed_hosts") != [HOST]
+            or agent.get("extra_allowed_hosts") != allowed_hosts(HOST)
             or agent.get("override_setup_timeout_sec") != 600
             or not isinstance(version, str) or not re.fullmatch(pin, version)
             or kwargs != expected_kwargs or env != expected_env
@@ -76,8 +76,7 @@ class Harness:
             or job.get("n_samples") != 1 or job.get("n_concurrent_trials") != 1
             or job.get("retry") != {"max_retries": 0}
             or job.get("environment") != {"type": "docker", "delete": True}
-            or job.get("artifacts") != [{"service": "archive", "source": "/tmp/requests.jsonl",
-                                        "destination": "archive/requests.jsonl"}]
+            or job.get("artifacts")
         ):
             raise ValueError(f"expected exactly one restricted T03 {self.harness} trial")
         self.check_agent(job["agents"][0])

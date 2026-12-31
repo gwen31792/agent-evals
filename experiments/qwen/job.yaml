@@ -1,6 +1,6 @@
 schema_version: 2
 tasks:
-  - path: private/qwen/t03-zh-p0
+  - path: private/preflight/qwen/t03-zh-p0
 agents:
   - import_path: experiments.qwen.agent:CheckedQwen
     model_name: openrouter/qwen/qwen4-35b-a3b
@@ -8,7 +8,7 @@ agents:
     model_api_format: openai_chat_completions
     model_api_key_name: OPENROUTER_API_KEY
     override_setup_timeout_sec: 600
-    extra_allowed_hosts: [openrouter.ai]
+    extra_allowed_hosts: [ehentai-toplist-archive.com, openrouter.ai]
     kwargs:
       version: "0.35.0"
 n_samples: 1
@@ -18,7 +18,3 @@ retry:
 environment:
   type: docker
   delete: true
-artifacts:
-  - service: archive
-    source: /tmp/requests.jsonl
-    destination: archive/requests.jsonl

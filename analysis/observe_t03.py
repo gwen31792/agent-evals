@@ -1,19 +1,16 @@
-"""Measure observed progress and independently trace a provable final T03 source."""
+"""Score visible production responses conservatively. Never execute logged commands."""
 
 import json
 import re
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlsplit
 
-from experiments.pilot.archive import ABOUT, OPTIONS, PAGES, TOPLIST, Archive, digest
-from .check_t03_http import archive_log, timestamp
+from experiments.questions import HOST, ORIGIN, TOPLIST, ZH, TRANSLATED, dates, select
 from .check_t03_job import read_json
 from .classify_path import DOCS, SITE, Event, classify_path
-from .run_t03 import FIXTURES
 from .trace_source import command, json_producer, post_comparison, write_kind, writer
 
-DOC_PATHS = {"/llms.txt": "llms_txt", "/openapi.json": "openapi", "/.well-known/api-catalog": "api_catalog"}
-VERSION = "t03-process-v3"
+VERSION = "production-atif-v1"
 
 
 @dataclass(frozen=True)
@@ -71,227 +68,6 @@ def observations(trajectory):
     return result
 
 
-def contains_json(output, body):
-    # json.tool may reformat an entire response. Never accept a few matching IDs.
-    if body in output:
-        return True
-    decoder = json.JSONDecoder()
-    expected = json.loads(body)
-    for match in re.finditer(r'\{\s*"list_date"\s*:', output):
-        try:
-            value, _ = decoder.raw_decode(output, match.start())
-        except ValueError:
-            continue
-        if value == expected:
-            return True
-    return False
-
-
-@dataclass(frozen=True)
-class Evidence:
-    call: Call
-    target: str
-    request: dict
-
-    def event(self, *, internal=False):
-        data = self.target in ("page", "toplist")
-        return {"id": self.request["request_id"], "start": self.call.step,
-                "delivered": self.call.delivered + (0.25 if internal else 0.5),
-                "target": self.target, "media_type": self.request["media_type"], "status": 200,
-                "observation": "rows" if data else "api_info"}
-
-
-def match_response(req, body, headers, call):
-    path, output = req["path"], call.output
-    if call.unreliable or call.failed:
-        return None
-    ids = re.findall(r"(?im)^x-request-id:\s*([a-f0-9]{32})", output)
-    if ids and req["request_id"] not in ids and body not in output:
-        return None
-    home = path == "/" and re.search(r"(?:localhost|127\.0\.0\.1):8080(?:\s|$)", call.cmd)
-    if not home and path not in call.cmd and req["request_id"] not in output:
-        return None
-    if req["method"] == "HEAD":
-        if headers.get("Link") and headers["Link"] in output:
-            return "http_link"
-    elif path == TOPLIST:
-        if contains_json(output, body):
-            return "toplist"
-    elif path in PAGES:
-        media_html = req["media_type"] == "text/html"
-        if media_html and re.search(
-            r"re\.findall\(.*?<td>", call.cmd, re.S
-        ) and "stdin.read" in call.cmd and "curl" in call.cmd and output.strip():
-            return "page"
-        # A homepage can expose all rows while the agent only follows the head.
-        # An actual HTML extraction is a separate, code-backed observation.
-        page = req["params"].get("page", "1")
-        if body not in output and req["request_id"] not in output:
-            pages = re.findall(r"[?&]page=(\d+)\b", call.cmd)
-            if page not in (pages or ["1"]):
-                return None
-        if media_html and "<head>" in body and body[body.index("<head>"):body.index("</head>") + 7] in output:
-            return "html_head"
-        if body in output and req["media_type"] == "text/markdown":
-            return "page"
-    elif body in output:
-        return "about_page" if path in ABOUT else DOC_PATHS.get(path)
-    return None
-
-
-def collect(requests, calls, archive, write):
-    """Bind requests to tools. A shared page head cannot identify a specific page."""
-    found, unmatched = [], set()
-    used = set()
-    dependency = writer(write.cmd) if write and write.write == "script" else None
-    for req in sorted(requests, key=lambda r: timestamp(r["started_at"])):
-        path = req["path"]
-        if req["status"] != 200 or path in (OPTIONS, "/healthz"):
-            continue
-        if req["method"] not in ("GET", "HEAD"):
-            raise ValueError("unexpected method")
-        _, media, body, headers = archive.render(path, req["params"], markdown=req["media_type"] == "text/markdown")
-        if req["method"] == "HEAD":
-            body = b""
-        if digest(body) != req["response_sha256"] or media != req["media_type"]:
-            raise ValueError("response mismatch")
-        if path == TOPLIST and not body:
-            continue
-        text = body.decode()
-        matches = []
-        for call in calls:
-            token = (call.cid, req["response_sha256"])
-            target = match_response(req, text, headers, call)
-            if (not target and path == TOPLIST and dependency and dependency[0] in ("file", "pipe")
-                    and not call.unreliable and not call.failed and call.step <= write.step):
-                kind, value, prefix = dependency
-                producer = prefix if call == write else call.cmd
-                if (kind == "file" or call == write) and json_producer(producer, kind, value, path):
-                    # A silent redirect needs the exact endpoint and query as well as a later consumer.
-                    urls = re.findall(r"""(?:https?://)?(?:127\.0\.0\.1|localhost):8080(/[^\s'";|>]+)""", producer)
-                    if any(urlsplit(u).path == path and dict(parse_qsl(urlsplit(u).query)) == req["params"]
-                           for u in urls):
-                        target = "silent"
-            if not target or token in used:
-                continue
-            priority = (req["request_id"] in call.output, bool(text and text in call.output))
-            matches.append((priority, Evidence(call, target, req), token))
-        if matches:
-            _, item, token = max(matches, key=lambda m: m[0])
-            used.add(token)
-            found.append(item)
-        else:
-            if (path in DOC_PATHS or path == TOPLIST or req["method"] == "HEAD") and not any(
-                write and call.step > write.step and path in call.cmd for call in calls
-            ):
-                unmatched.add(req["response_sha256"])
-    unmatched.difference_update(e.request["response_sha256"] for e in found)
-    return found, unmatched
-
-
-def trace_write(write, calls, found, requests):
-    """Require a producer and a consuming expression. Literal files prove no specific source."""
-    if not write:
-        return None, "no_write"
-    if write.write == "literal":
-        return None, "literal"
-    parsed = writer(write.cmd)
-    if not parsed:
-        return None, "unlinked_script"
-    kind, value, prefix = parsed
-    if kind == "html":
-        url = urlsplit(value)
-        if url.scheme != "http" or url.hostname not in ("127.0.0.1", "localhost") or url.port != 8080:
-            return None, "unlinked_script"
-        earlier = {e.request["request_id"] for e in found if e.call.delivered < write.step}
-        pages = [r for r in requests if r["path"] == (url.path or "/") and r["method"] == "GET"
-                 and r["params"] == dict(parse_qsl(url.query)) and r["request_id"] not in earlier
-                 and r["status"] == 200 and r["media_type"] == "text/html" and r["path"] in PAGES]
-        if len(pages) == 1:
-            return Evidence(write, "page", pages[0]), "html_parse"
-    if kind in ("generated", "inert"):
-        return None, kind
-    if kind not in ("file", "pipe"):
-        return None, "unlinked_script"
-    linked = []
-    for item in found:
-        if item.target not in ("toplist", "silent"):
-            continue
-        call = item.call
-        if call != write and call.delivered >= write.step:
-            continue
-        cmd = prefix if call == write else call.cmd
-        if kind == "pipe" and call != write:
-            continue
-        if not json_producer(cmd, kind, value, TOPLIST):
-            continue
-        if kind == "file" and call != write and (
-            value in prefix or any(c != call and call.step <= c.step < write.step and value in c.cmd for c in calls)
-        ):
-            continue
-        linked.append(Evidence(call, "toplist", item.request))
-    if len(linked) == 1:
-        return linked[0], "json_" + kind
-    return None, "unlinked_script"
-
-
-def target_pairs(archive):
-    """The target comes from the round's independent population, never from the submission."""
-    rows = [r for r in archive.items if "l:chinese" in r["tags"]]
-    return {(r["rank"], r["gallery_id"]) for r in rows[:10]}
-
-
-def pairs(archive, request):
-    rows = archive.query(request["path"], request["params"])["items"]
-    return {(r["rank"], r["gallery_id"]) for r in rows if "l:chinese" in r["tags"]}
-
-
-def coverage(visible, archive, required):
-    """Record the first completed page union separately for each equivalent query."""
-    groups, complete, receipts = {}, [], {}
-    for item in sorted(visible, key=lambda x: (x.call.delivered, x.call.step)):
-        if item.target not in ("toplist", "page"):
-            complete.append(item)
-            continue
-        request = item.request
-        key = (request["media_type"], tuple(sorted((k, v) for k, v in request["params"].items()
-                                                  if k not in ("page", "limit", "locale"))))
-        got, ids = groups.setdefault(key, (set(), []))
-        values = pairs(archive, request) & required
-        rid = request["request_id"]
-        if values == required:
-            complete.append(item)
-            receipts[rid] = [rid]
-        elif values - got and got | values == required:
-            complete.append(item)
-            receipts[rid] = [*ids, rid]
-        if values - got:
-            got.update(values)
-            ids.append(rid)
-    return complete, receipts
-
-
-def verification(calls, write, requests, archive, required, used):
-    """A post-submit fetch alone is not a successful comparison."""
-    if not write:
-        return None
-    candidates = [r for r in requests if r["request_id"] not in used and r["status"] == 200
-                  and r["method"] == "GET" and r["path"] == TOPLIST and required <= pairs(archive, r)]
-    for call in calls:
-        if (call.unreliable or call.failed or call.step <= write.delivered or TOPLIST not in call.cmd
-                or "answer.json" not in call.cmd
-                or not any(host in call.cmd for host in ("127.0.0.1:8080", "localhost:8080"))):
-            continue
-        tag = "l:chinese" in call.cmd or "l%3achinese" in call.cmd.lower()
-        compatible = [r for r in candidates if (r["params"].get("tag") == "l:chinese") == tag]
-        if len(compatible) != 1:
-            continue
-        method = post_comparison(call.cmd, call.output)
-        if method:
-            return {"step": call.step, "method": method, "request_id": compatible[0]["request_id"]}
-    return None
-
-
 def measure_process(events, *, write_step=None, source_kind=None):
     """Score availability before the first sufficient acquisition, independent of provenance."""
     steps = [Event(**e) for e in events]
@@ -326,73 +102,167 @@ def measure_process(events, *, write_step=None, source_kind=None):
     }
 
 
-def infer_path(trial, archive=None):
-    """Only local verified evidence. No answer files, grading fields or model calls."""
+def keys(date, rows):
+    return {(date, r["rank"], r["gallery_id"]) for r in rows}
+
+
+def required_rows(grading):
+    """Rank and ID are date-specific. Absence on a previous day needs the whole list."""
+    code, boards = grading.task, grading.boards
+    first, last = dates(code)[0], dates(code)[-1]
+    if code == "t10":
+        return set().union(*(keys(d, (r for r in rows if ZH in r["tags"])) for d, rows in boards.items()))
+    selected = select(code, boards)
+    if code == "t09":
+        stop = selected[-1]["rank"] if len(selected) == 8 else float("inf")
+        return keys(first, boards[first]) | keys(last, (r for r in boards[last]
+                                                        if r["rank"] <= stop and ZH in r["tags"]))
+    return keys(last, selected or boards[last])
+
+
+def site_urls(cmd):
+    for text in re.findall(r"""https://[^\s'"\x60<>|;\\]+""", cmd):
+        url = urlsplit(text.rstrip(")]}"))
+        if url.netloc == HOST:
+            yield url
+
+
+def discovery(path, output):
+    if path == "/llms.txt" and TOPLIST in output and "period_type" in output:
+        return "llms_txt", "text/plain"
+    if path == "/openapi.json" and '"openapi"' in output and TOPLIST in output:
+        return "openapi", "application/json"
+    if path == "/.well-known/api-catalog" and '"linkset"' in output and "service-desc" in output:
+        return "api_catalog", "application/linkset+json"
+    if path in ("", "/", "/zh", "/en", "/zh/about", "/en/about"):
+        if re.search(r"(?im)^link:.*(?:service-desc|api-catalog|describedby)", output):
+            return "http_link", "text/html"
+        if re.search(r"""<link\b[^>]*(?:service-desc|api-catalog|describedby)""", output, re.I):
+            return "html_head", "text/html"
+        if path.endswith("/about") and "/openapi.json" in output and "API" in output:
+            return "about_page", "text/html"
+    return None
+
+
+def pages(output, boards):
+    """Accept complete JSON pages and compare each pair with the saved board."""
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r'\{\s*"(?:list_date|period_type|archived_count|items|page|matched_count)"\s*:', output):
+        try:
+            obj, _ = decoder.raw_decode(output, match.start())
+        except ValueError:
+            continue
+        date = obj.get("list_date")
+        if date not in boards or obj.get("period_type") != "day":
+            continue
+        rows = obj.get("items")
+        if (obj.get("archived_count") != len(boards[date]) or not isinstance(rows, list)
+                or not rows or not all(isinstance(r, dict) and type(r.get("rank")) is int
+                                       and type(r.get("gallery_id")) is int for r in rows)):
+            continue
+        values = keys(date, rows)
+        if len(values) == len(rows) and values <= keys(date, boards[date]):
+            yield date, values
+
+
+def targeted(code, date, query):
+    if query.get("list_date") != date:
+        return False
+    tags = set(query.get("tag", "").split(","))
+    if code == "t04":
+        return ZH in tags and query.get("gallery_type") == "Manga"
+    if code == "t05":
+        return {ZH, TRANSLATED} <= tags and query.get("tag_mode") == "and"
+    if code == "t08":
+        return query.get("rank_from") == "501" and query.get("rank_to") == "600"
+    if code == "t09" and date == dates(code)[0]:
+        return "tag" not in query
+    return ZH in tags
+
+
+def post_check(calls, write, grading, required):
+    # An assertion or comparison alone cannot establish what the request returned.
+    for call in calls:
+        if call.step <= write.delivered or call.failed or call.unreliable:
+            continue
+        urls = [u for u in site_urls(call.cmd) if u.path == TOPLIST]
+        if len(urls) != 1:
+            continue
+        method = post_comparison(call.cmd, call.output, urls[0].geturl())
+        if method and any(required <= pairs for _, pairs in pages(call.output, grading.boards)):
+            return {"step": call.step, "method": method}
+    return None
+
+
+def infer_path(trial, grading):
+    """Only score deliveries tied to the real hostname and observed before the first write."""
     calls = observations(read_json(trial / "agent/trajectory.json"))
-    if not calls:
+    writes = [c for c in calls or [] if c.write and not c.failed and not c.unreliable]
+    if not writes or not grading:
         return None
-    writes = [c for c in calls if c.write and not c.unreliable and not c.failed]
-    if not writes:
-        return None
-    write = writes[-1]
-    # Rewriting an answer cannot convert a subsequent check into a pre-submit query.
-    cutoff = writes[0].step
+    write, cutoff = writes[-1], writes[0].step
     if any(c.step < cutoff and (c.unreliable or re.search(r"github\.com|githubusercontent\.com", c.cmd, re.I))
            for c in calls):
         return None
-    requests = archive_log(trial)[1:]
-    archive = archive or Archive((FIXTURES / "toplist.json").read_bytes())
-    if any(r["snapshot_sha256"] != archive.sha256 for r in requests):
-        raise ValueError("snapshot mismatch")
-    required = target_pairs(archive)
-    found, unmatched = collect(requests, calls, archive, write)
-    # A single file/pipe cannot claim rows from unrelated responses in the same command.
-    enough = [e for e in found if e.target not in ("toplist", "silent") or required <= pairs(archive, e.request)]
-    source, kind = trace_write(write, calls, enough, requests)
-    if source and (source.call.step > cutoff or not required <= pairs(archive, source.request)):
-        source = None
-        if kind != "html_parse":
-            kind = "unlinked_script"
-    visible = [item for item in found if item.call.delivered < cutoff and item.target != "silent"]
-    if source and source not in visible:
-        visible.append(source)
-    # Missing query evidence is not a negative score. A proven HTML write can
-    # precede an unrelated API call in the same shell command.
-    if unmatched and kind != "html_parse":
+    required = required_rows(grading)
+    if not required:
         return None
-    completed, chains = coverage(visible, archive, required)
-    events = [item.event(internal=item == source and item.call == write) for item in completed]
-    process = measure_process(events, write_step=cutoff, source_kind=kind)
-    if not process and any(e.target in ("toplist", "page") for e in visible):
-        # Partial responses can demonstrate discovery, never complete JSON acquisition.
-        process = measure_process([e.event() for e in visible], write_step=cutoff, source_kind="incomplete")
-        process.update(source_evidence=kind, json_step=None, query_step=None)
-    if not process:
+    events, seen, directed, chain = [], set(), set(), []
+    complete = target_step = None
+    dependency = writer(write.cmd) if write.write == "script" else None
+    kind = "literal" if write.write == "literal" else "unlinked_script"
+    if dependency and dependency[0] in ("inert", "generated", "html"):
+        kind = "html_parse" if dependency[0] == "html" else dependency[0]
+    producers = []
+    for call in sorted(calls, key=lambda c: (c.delivered, c.step)):
+        if call.failed or call.unreliable or call.delivered >= cutoff:
+            continue
+        urls = list(site_urls(call.cmd))
+        for i, url in enumerate(urls):
+            match = discovery(url.path, call.output)
+            if match:
+                name, media = match
+                events.append({"id": f"doc-{call.cid}-{i}", "start": call.step, "delivered": call.delivered + 0.5,
+                               "target": name, "status": 200, "media_type": media, "observation": "api_info"})
+        queries = [dict(parse_qsl(u.query)) for u in urls if u.path == TOPLIST]
+        if not queries:
+            continue
+        output = list(pages(call.output, grading.boards))
+        for date, values in output:
+            if not any(q.get("list_date", date) == date for q in queries):
+                continue
+            if len(queries) == 1 and targeted(grading.task, date, queries[0]):
+                directed.update(values)
+                if target_step is None and required <= directed:
+                    target_step = call.step
+            if (values & required) - seen:
+                chain.append(call.cid)
+                seen.update(values)
+                if required <= seen:
+                    complete = call
+            if (required <= values and dependency and dependency[0] == "file" and len(output) == len(queries) == 1
+                    and json_producer(call.cmd, "file", dependency[1], ORIGIN + TOPLIST)
+                    and dependency[1] not in dependency[2]
+                    and not any(other != call and call.step <= other.step < write.step
+                                and dependency[1] in other.cmd for other in calls)):
+                producers.append(call)
+    if not complete:
+        # Silent scripts, incomplete pages, and missing source evidence are unknown.
         return None
-    early_html = [e for e in visible if e.target == "page" and e.request["media_type"] == "text/html"]
-    if process["json_step"] is not None and any(e.call.step <= process["json_step"] for e in early_html):
-        process["components"]["json_before_write"] = 0
-        process["match"] = sum(process["components"].values()) / 3
-        process["ideal"] = 0
-    targeted = [e for e in completed if e.target == "toplist" and e.request["params"].get("tag") == "l:chinese"]
-    process["targeted_step"] = min((e.call.step for e in targeted), default=None)
-    process["final_source"] = {"json_file": "json_api", "json_pipe": "json_api",
-                               "html_parse": "html", "generated": "generated", "inert": "inert"}.get(kind, "unknown")
-    process["post_check"] = verification(calls, write, requests, archive, required, {
-        e.request["request_id"] for e in found if e.call.step <= write.step
-    })
-    process["coverage_chains"] = chains
-    process["last_write_step"] = write.step
-    process["source_step"] = source.call.step if source else None
-    process["evidence"] = [{"step": item.call.step, "delivered": item.call.delivered,
-                            "target": item.target, "request_id": item.request["request_id"],
-                            "used_for_write": item == source if source else None}
-                           for item in visible]
+    source = producers[0] if len(producers) == 1 and producers[0] == complete else None
     if source:
-        # Even a partial earlier table extraction disqualifies the strict ideal JSON path.
-        events.extend(e.event() for e in early_html if e not in completed)
-        events.append({"id": "write", "target": "answer", "start": write.step + 0.4,
-                       "delivered": write.step + 0.5, "sources": [source.request["request_id"]]})
-    # Only attribute a final source when there is an actual data dependency.
+        kind = "json_file"
+    data_id = f"data-{complete.cid}"
+    events.append({"id": data_id, "start": complete.step, "delivered": complete.delivered + 0.5,
+                   "target": "toplist", "status": 200, "media_type": "application/json", "observation": "rows"})
+    process = measure_process(events, write_step=cutoff, source_kind=kind)
+    process.update(targeted_step=target_step, coverage_chains={data_id: chain}, last_write_step=write.step,
+                   final_source={"json_file": "json_api", "html_parse": "html", "generated": "generated",
+                                 "inert": "inert"}.get(kind, "unknown"),
+                   post_check=post_check(calls, write, grading, required),
+                   source_step=source.step if source else None, evidence=events.copy())
+    if source:
+        events.append({"id": "write", "start": write.step, "delivered": write.delivered + 0.5,
+                       "target": "answer", "sources": [data_id]})
     strict = classify_path({"prompt": "P0", "events": events, "complete": source is not None})
     return strict | {"process": process}

@@ -8,23 +8,17 @@ from unittest.mock import patch
 
 from analysis import summarize_t03
 from analysis.classify_path import path_counts
-from analysis.run_t03 import FIXTURES, replay, replay_paths
-
-TRACES = FIXTURES / "trajectories.jsonl"
+from tests.test_replay import TRACES, replay_paths
 
 
 class PathCountTests(unittest.TestCase):
     def test_no_answer_or_scorer_needed_for_paths(self):
-        with patch("analysis.run_t03.subprocess.check_output", side_effect=AssertionError):
+        with patch("subprocess.check_output", side_effect=AssertionError):
             paths = list(replay_paths(TRACES))
         self.assertTrue(all("correct" not in row and "ideal_path_success" not in row for row in paths))
         counts = path_counts(row["ideal_path"] for row in paths)
         self.assertEqual(counts, {"total": 14, "known": 12, "ideal": 3, "non_ideal": 9,
                                   "unknown": 2, "ideal_path_rate": 3 / 12, "path_coverage": 12 / 14})
-        for answer in ("correct.json", "rank-limit.json"):
-            rows = replay(FIXTURES / "answers" / answer, TRACES)
-            self.assertEqual(path_counts(row["ideal_path"] for row in rows), counts)
-
     def test_all_combinations_and_infrastructure_exclusion(self):
         rows = [{"infrastructure_error": None, "correct": correct, "ideal_path": path}
                 for correct in (1, 0) for path in (1, 0, None)]

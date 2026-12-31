@@ -63,10 +63,6 @@ def check_network():
         pass
     else:
         raise SystemExit("npm registry still resolves during answer phase")
-    # The task health check already verified the snapshot. Do not add another
-    # HTTP request to the measured archive log before the agent starts.
-    with socket.create_connection(("127.0.0.1", 8080), timeout=5):
-        pass
 
 
 def main():

@@ -5,14 +5,11 @@ import json
 import re
 from pathlib import Path
 
-from experiments.native import ROOT
 from experiments.openrouter.profiles import CLAUDE, DEEPSEEK, GEMINI, GLM, KIMI, PROFILES, QWEN
-from experiments.pilot.prepare import ORIGIN
-from experiments.snapshots import for_task
-from .check_t03_http import (
-    archive_log, check_agent_requests, check_collection, log_lines, read_lines, single_trial, timestamp,
-)
-from .check_t03_job import TASK, check_artifacts, read_grade, read_json
+from experiments.questions import instruction
+from experiments import reference
+from .evidence import log_lines, read_lines, single_trial, timestamp
+from .check_t03_job import check_artifacts, read_grade, read_json
 
 
 def matches_prompt(message, prompt, profile, model):
@@ -128,10 +125,10 @@ def native_tools(agent, profile, models, version, session, prompt):
     return calls
 
 
-def check_session(agent, profile, model, version):
+def check_session(agent, profile, model, version, task="t03"):
     trajectory = read_json(agent / "trajectory.json")
     info, steps = trajectory["agent"], trajectory["steps"]
-    prompt = (TASK / "instruction.md").read_text(encoding="utf-8").replace("ehentai-toplist-archive.com", ORIGIN)
+    prompt = instruction(task)
     models = {model, f"openrouter/{model}"}
     if (
         not trajectory["schema_version"].startswith("ATIF-v1.") or not trajectory["session_id"]
@@ -206,7 +203,7 @@ def check_job(job, profile=None):
     lock, locked = read_json(job / "lock.json"), read_json(trial / "lock.json")
     # Historical checks use the saved pins, even if a checked-in Job has since changed.
     expected = locked["agent"]
-    snapshot = for_task(config["task"]["path"], profile.destination.relative_to(ROOT).as_posix())
+    grading = reference.load(job, config["task"]["path"])
     profile.check_agent(expected)
     profile.check_agent(config["agent"])
     model = expected["model_name"].removeprefix("openrouter/")
@@ -215,7 +212,7 @@ def check_job(job, profile=None):
         raise ValueError("agent configuration differs from the trial lock")
     if (
         lock["trials"] != [locked] or lock["retry"]["max_retries"] or lock["n_concurrent_trials"] != 1
-        or locked["task"]["path"] != config["task"]["path"] or locked["task"]["name"] != TASK.name
+        or locked["task"]["path"] != config["task"]["path"] or locked["task"]["name"] != result["task_name"]
         or not re.fullmatch("sha256:[a-f0-9]{64}", locked["task"]["digest"])
         or (info["name"], info["version"]) != (profile.harness, version)
         or info["model_info"] != {"provider": "openrouter", "name": model}
@@ -232,12 +229,9 @@ def check_job(job, profile=None):
         or receipt["tool"] != f"PASS: {model} -> curl -> file -> Python -> tool output"
     ):
         raise ValueError("invalid same-container preflight evidence")
-    requests = archive_log(trial)
-    instance = check_agent_requests(requests, snapshot.archive() if snapshot else None)
-    check_collection(trial, result, requests)
-    session = check_session(trial / "agent", profile, model, version)
+    session = check_session(trial / "agent", profile, model, version, grading.task)
     missing = not (trial / "artifacts/app/answer.json").exists()
-    grade, diagnosis = check_artifacts(trial, missing_answer=missing, snapshot=snapshot)
+    grade, diagnosis = check_artifacts(trial, missing_answer=missing, grading=grading)
     group = summary["stats"]["evals"][f"{profile.harness}__{model}__adhoc"]
     if (read_grade(trial / "verifier") != (grade, diagnosis)
             or result["verifier_result"]["rewards"] != grade
@@ -251,11 +245,11 @@ def check_job(job, profile=None):
     return {
         "job_id": summary["id"], "trial_id": result["id"], "task_digest": locked["task"]["digest"],
         "provider": "openrouter", "model": model, "harness": profile.harness, "version": version,
-        "archive": instance, "client_requests": len(requests) - 1, "agent_seconds": round(duration.total_seconds(), 3),
+        "reference_sha256": grading.pin["sha256"],
+        "agent_seconds": round(duration.total_seconds(), 3),
         "input_tokens": usage.get("n_input_tokens"), "cached_tokens": usage.get("n_cache_tokens"),
         "output_tokens": usage.get("n_output_tokens"), "estimated_usd": usage.get("cost_usd"),
         **session, **grade, "diagnosis": (diagnosis or {}).get("reason"),
-        "path": "unknown" if len(requests) == 1 else "needs_review",
     }
 
 

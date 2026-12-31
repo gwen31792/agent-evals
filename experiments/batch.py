@@ -1,4 +1,4 @@
-"""Plan T03 offline, or explicitly run serial single-Trial Jobs and write a Markdown report."""
+"""Plan one question offline, or explicitly run serial single-Trial Jobs and write a report."""
 
 import argparse
 import json
@@ -8,16 +8,16 @@ import time
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 
-from analysis.batch_t03 import audit_attempt, inputs, schedule, slot_config
-from experiments import snapshots
-from analysis.check_t03_job import TASK
+from analysis.batch_t03 import audit_attempt, inputs, manifest_inputs, schedule, slot_config
 from analysis.observe_t03 import VERSION
 from analysis.report_t03 import save_json, write_report
+from experiments import questions, reference
 from experiments.codex import run as codex
 from experiments.native import ROOT
 from experiments.openrouter import usage
-from experiments.pilot.archive import digest
+from experiments.reference import digest
 from experiments.run import AGENTS
 
 
@@ -31,7 +31,7 @@ def serial_batch(reports):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise SystemExit("A T03 batch is already running in this checkout") from None
+            raise SystemExit("A batch is already running in this checkout") from None
         yield
 
 
@@ -48,39 +48,44 @@ def pin(name):
     return {
         "model": model, "provider": provider, "version": agent["kwargs"]["version"],
         "harness": "codex" if launcher is codex else launcher.harness,
-        "adapter": agent["import_path"], "task_path": job["tasks"][0]["path"],
+        "adapter": agent["import_path"],
         "job_sha256": digest(raw), "allowed_hosts": agent["extra_allowed_hosts"],
         "disable_web_search": agent["kwargs"].get("disable_web_search"), "reasoning": None,
         "protocol": agent.get("model_api_format", "responses"),
     }
 
 
-def plan(names, rounds, seed, *, budget_usd=None, measure=True, fixed=False):
+def plan(names, rounds, seed, *, budget_usd=None, measure=True, task="t03", cross_check=False):
+    task_name = questions.task_name(task)
     if type(rounds) is not int or rounds < 1:
         raise ValueError("rounds must be a positive integer")
     if not names or len(set(names)) != len(names) or set(names) - AGENTS.keys():
-        raise ValueError("select distinct T03 agents")
+        raise ValueError("select distinct agents")
     if budget_usd is not None and (not math.isfinite(budget_usd) or budget_usd <= 0):
         raise ValueError("budget must be positive and finite")
     rng = random.Random(seed)
     return {
-        "schema": 1, "mode": "plan", "status": "planned", "task": TASK.name, "prompt": "P0",
-        "path_metric": VERSION,
+        "schema": 2, "mode": "plan", "status": "planned", "task": task_name, "prompt": "P0",
+        "origin": questions.ORIGIN, "dates": list(questions.dates(task)), "path_metric": VERSION,
+        "reference_source": reference.CROSS_CHECKED if cross_check else reference.API,
         "agents": {name: pin(name) for name in names}, "rounds": rounds, "seed": seed,
         "concurrency": 1, "timeout_sec": 300, "budget_usd": budget_usd,
-        "measure_openrouter": measure, "inputs": inputs(randomized=not fixed),
-        **({} if fixed else {"snapshots": snapshots.rounds(seed, rounds)}),
+        "measure_openrouter": measure, "inputs": inputs(task),
         "order": [rng.sample(names, len(names)) for _ in range(rounds)], "attempts": [],
     }
 
 
-def launch(name, on_job, meter, snapshot):
+def launch(name, on_job, meter, grading):
     kwargs = {"meter": meter} if meter is not None else {}
-    return AGENTS[name].run(live=True, on_job=on_job, snapshot=snapshot, **kwargs)
+    return AGENTS[name].run(live=True, on_job=on_job, task=grading.task, grading=grading, **kwargs)
 
 
-def execute(manifest, directory, run_one):
+def execute(manifest, directory, run_one, *, grading, recheck=None):
     """Called only by the explicit paid CLI branch. No automatic retries or resume."""
+    if (grading.task != questions.task_code(manifest["task"]) or grading.source != manifest["reference_source"]
+            or manifest["mode"] != "plan" or manifest["attempts"]):
+        raise ValueError("wrong reference or already launched")
+    manifest["reference"] = grading.pin
     directory.mkdir(parents=True, exist_ok=False)
     manifest.update(mode="live", status="running", batch_id=directory.name, started_at=datetime.now(UTC).isoformat())
     path = directory / "manifest.json"
@@ -90,7 +95,7 @@ def execute(manifest, directory, run_one):
     try:
         for slot in schedule(manifest):
             name = slot["agent"]
-            if (inputs(randomized="snapshots" in manifest) != manifest["inputs"]
+            if (manifest_inputs(manifest) != manifest["inputs"]
                     or pin(name) != manifest["agents"][name]):
                 manifest["status"] = "configuration_changed"
                 break
@@ -110,7 +115,7 @@ def execute(manifest, directory, run_one):
                 save_json(path, manifest)
 
             try:
-                code = run_one(name, on_job, active, config.get("snapshot"))
+                code = run_one(name, on_job, active, grading)
             except (RuntimeError, OSError, ValueError, KeyError, TypeError) as exc:
                 # Never serialize subprocess errors, prompts, or secret-bearing output.
                 code = 1
@@ -141,6 +146,13 @@ def execute(manifest, directory, run_one):
             if manifest["status"] != "running":
                 break
         else:
+            if recheck is not None:
+                manifest["status"] = "reference_unverified"
+                current = recheck()
+                manifest["reference_after"] = current.pin
+                if current.boards != grading.boards:
+                    manifest["status"] = "reference_changed"
+                    return 1
             manifest["status"] = "complete"
     finally:
         if manifest["status"] == "running":
@@ -158,10 +170,12 @@ def execute(manifest, directory, run_one):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--task", choices=questions.TASKS, default="t03", type=str.lower,
+                        help="one question per batch (default: t03)")
     parser.add_argument("--rounds", type=int, required=True, help="one trial per combination per round")
     parser.add_argument("--agents", choices=list(AGENTS), nargs="+", default=list(AGENTS))
-    parser.add_argument("--seed", type=int, default=0, help="reproduce ordering and per-round snapshots")
-    parser.add_argument("--fixed-snapshot", action="store_true", help="use the original calibration fixture")
+    parser.add_argument("--seed", type=int, default=0, help="reproduce the agent order")
+    parser.add_argument("--database", type=Path, help="also verify against a read-only SQLite export of D1")
     parser.add_argument("--budget-usd", type=float, help="stop before the next trial if reached or cost unknown")
     parser.add_argument("--measure-openrouter", action=argparse.BooleanOptionalAction, default=True,
                         help="with --run, sample dedicated OpenRouter key usage around each routed job (default: on)")
@@ -171,15 +185,21 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         manifest = plan(args.agents, args.rounds, args.seed, budget_usd=args.budget_usd,
-                        measure=args.measure_openrouter, fixed=args.fixed_snapshot)
+                        measure=args.measure_openrouter, task=args.task, cross_check=args.database is not None)
     except (OSError, ValueError, KeyError, ImportError) as exc:
         parser.error(str(exc))
     if not args.run:
         print(json.dumps(manifest, indent=2, ensure_ascii=False))
         return 0
-    name = f"t03-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
+    name = f"{args.task}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     with serial_batch(ROOT / "reports"):
-        return execute(manifest, ROOT / "reports" / name, launch)
+        try:
+            def capture():
+                return reference.capture(args.task, args.database)
+
+            return execute(manifest, ROOT / "reports" / name, launch, grading=capture(), recheck=capture)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
 
 
 if __name__ == "__main__":

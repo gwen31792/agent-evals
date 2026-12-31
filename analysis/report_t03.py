@@ -1,4 +1,4 @@
-"""Deterministic T03 tables. The renderer never reads credentials or invokes a model."""
+"""Production-site reports. The renderer never reads credentials or invokes a model."""
 
 import json
 import math
@@ -8,6 +8,7 @@ from pathlib import Path
 from statistics import fmean
 from tempfile import NamedTemporaryFile
 
+from experiments.questions import ORIGIN, TASKS, task_code, task_name
 from .observe_t03 import VERSION
 from .summarize_t03 import percent, summarize
 
@@ -15,6 +16,14 @@ IDENTITY = ("model", "harness", "version", "provider")
 TIMES = ("agent_seconds", "setup_seconds", "probe_seconds", "verifier_seconds", "trial_seconds")
 TOKENS = ("input_tokens", "cached_tokens", "output_tokens")
 COSTS = ("usage_delta_usd", "estimated_usd")
+COVERAGE = {
+    "t03": "覆盖排名最高的十条中文作品。定向查询按中文筛选。",
+    "t04": "覆盖入选的十条中文 Manga。定向查询同时按中文和 Manga 分类筛选。",
+    "t05": "覆盖同时含中文和翻译标签、且不含英文的前十条。定向查询使用两个必选标签的交集。",
+    "t08": "覆盖指定区间内全部入选记录。定向查询须同时指定原榜第 501 至 600 名两个边界。",
+    "t09": "覆盖 1 日全榜及 2 日截至第八条新上榜作品的全部中文记录。定向查询要求 1 日不限标签，2 日按中文筛选。",
+    "t10": "覆盖三天各自的全部中文记录。定向查询须每天都按中文筛选。",
+}
 PATH_STATUS = {"known": "标注", "auto": "自动", "unknown": "证据不足", "pending": "待标注",
                "invalid_review": "证据无效", "excluded": "排除"}
 STATUS = {"valid": "计入", "excluded": "异常", "pending": "待核对"}
@@ -23,6 +32,7 @@ SOURCE = {"literal": "直接写值，来源未知", "unlinked_script": "脚本�
           "json_file": "JSON → 文件 → 写入", "json_pipe": "JSON → 管道 → 写入",
           "html_parse": "解析 HTML → 写入", "no_write": "未定位写入", "review": "事件标注"}
 BATCH_STATUS = {
+    "reference_changed": "站点数据变化，成绩待核对", "reference_unverified": "结束时未能复核站点数据",
     "complete": "已完成", "running": "执行中", "interrupted": "已中断", "needs_review": "等待核对",
     "budget_reached": "已达到预算", "cost_unknown": "费用未知，已停止", "usage_unsettled": "用量未确认，已停止",
     "configuration_changed": "配置已变化，已停止", "launch_failed": "启动失败",
@@ -53,7 +63,13 @@ def aggregate(rows):
     }
 
 
-def leaderboard(agents, rows):
+def leaderboard(agents, rows, *, task=None):
+    tasks = {row.get("task", task_name("t03")) for row in rows}
+    if task:
+        tasks.add(task)
+    if len(tasks) > 1:
+        raise ValueError("rank each question separately")
+    code = task_code(next(iter(tasks), task_name("t03")))
     for key in ("job_id", "trial_id"):
         ids = [r[key] for r in rows if r.get(key)]
         if len(ids) != len(set(ids)):
@@ -75,7 +91,8 @@ def leaderboard(agents, rows):
     for i, group in enumerate(groups):
         rank = i + 1 if not i or score(group) != score(groups[i - 1]) else groups[i - 1]["rank"]
         group["rank"] = rank if score(group) >= 0 else None
-    return {"path_metric": VERSION, "rank_by": "process.mean_path_match",
+    return {"task": task_name(code), "origin": ORIGIN,
+            "path_metric": VERSION, "rank_by": "process.mean_path_match",
             "groups": groups, "total": aggregate(rows)}
 
 
@@ -130,18 +147,19 @@ def trace_row(row):
     source = SOURCE.get(p.get("source_evidence"), "证据不足")
     if p.get("source_step"):
         source = f"第 {p['source_step']} 步 · {source}"
-    check = p.get("post_check")
-    verified = f"{check['step']}（{'断言' if check['method']=='assert' else '比对'}）" if check else "—"
+    check = (p.get("post_check") or {}).get("step")
     return [row.get("round"), row["agent"], percent(p.get("match")),
             " / ".join({1: "✓", 0: "×", None: "—"}[d.get(k)]
                        for k in ("site_first", "docs_before_query", "json_before_write")),
             step("site_step"), docs, step("query_step"), step("json_step"), step("targeted_step"),
-            step("write_step"), source, verified, percent(row.get("path_match"))]
+            step("write_step"), source, check, percent(row.get("path_match"))]
 
 
 def markdown(summary, rows, manifest=None):
     groups, total = summary["groups"], summary["total"]
-    lines = ["# T03 中文 P0 · 取数路径吻合度", ""]
+    code = task_code(summary.get("task", task_name("t03")))
+    title = f"{code.upper()} {TASKS[code]} · 中文"
+    lines = [f"# {title} P0 · 真实站取数路径吻合度", "", f"目标站点 [{ORIGIN}]({ORIGIN})", ""]
     if manifest is None:
         lines += ["> 离线复核 · 仅含指定的 Job，未纳入正式批次。", ""]
     else:
@@ -178,19 +196,23 @@ def markdown(summary, rows, manifest=None):
         counts = process["sources"]
         indicators.append([g["agent"], ratio(process["targeted"], k), counts.get("json_api", 0),
                            sum(counts.get(key, 0) for key in ("html", "html_parse", "browser_dom")),
-                           counts.get("generated", 0) + counts.get("inert", 0), counts.get("unknown", 0),
-                           ratio(process["post_verified"], k)])
+                           counts.get("generated", 0) + counts.get("inert", 0), counts.get("unknown", 0), ratio(process["post_verified"], k)])
         times.append([g["agent"], *(covered(g, k) for k in TIMES)])
         tokens.append([g["agent"], *(covered(g, k) for k in TOKENS + COSTS)])
     lines += table(["名次", "模型 × CLI（渠道）", "平均吻合度", "站内发现", "规范在先", "JSON 取数",
                     "三项全中", "流程覆盖"], main)
+    lines += ["## 答案正确率", "", "只统计有效作答，独立于取数流程排名。", ""]
+    lines += table(["组合", "答对 / 有效", "正确率"],
+                   [[g["agent"], ratio(g["answers"]["correct"], g["valid"]), percent(g["answers"]["accuracy"])]
+                    for g in groups])
+    lines += ["## 取数口径", "", COVERAGE[code], ""]
     lines += ["1. **站内发现**　首次足量取数前，工具已交付站内接口信息。仅展示首页表格不算提取数据。",
               "2. **规范在先**　指南、OpenAPI 或 API 目录须在首次足量取数发起前交付。同一步或事后补看不计分。",
               "3. **JSON 取数**　提交前获得覆盖目标排名和 ID 的 JSON，兼容同条件分页。明确从 HTML 提取、"
               "按公式构造或使用无效数据依赖时不得分。直接写值且来源不明仍按取数证据计。", "",
               "## 独立观察指标", "",
-              "定向查询指写入前取得覆盖目标的中文标签查询，或证实其直接流入写入。最终来源按写入证据分类。"
-              "写后复核要求重新请求 API、逐行比对且有成功回执。三项均单列，不额外加分。", ""]
+              "自动分析使用工具轨迹中可核对的站点响应，不具备服务端访问日志。证据不足时保留未知。"
+              "定向查询、写入来源、写后复核不额外加分。写后复核只计可核对的响应和成功比对。", ""]
     lines += table(["组合", "定向查询", "JSON 写入", "HTML 写入", "公式或无效依赖", "来源未知", "写后复核"], indicators)
     lines += [
               "## 逐次路径证据", "",
@@ -214,11 +236,14 @@ def markdown(summary, rows, manifest=None):
     if manifest:
         lines += ["## 批次条件", "", f"每次限时 {manifest['timeout_sec']} 秒 · 原生工具与默认推理设置 · "
                   f"预算 {number(manifest['budget_usd'], 'budget_usd')} · 种子 {manifest['seed']}", ""]
-        lines += table(["模板及规则文件" if "snapshots" in manifest else "固定输入", "SHA-256"],
-                       manifest["inputs"].items())
-        if "snapshots" in manifest:
-            lines += table(["轮", "实际榜单 SHA-256", "独立真值 SHA-256"],
-                           [[i, pin["sha256"], pin["truth_sha256"]] for i, pin in enumerate(manifest["snapshots"], 1)])
+        lines += table(["模板及规则文件", "SHA-256"], manifest["inputs"].items())
+        if pin := manifest.get("reference"):
+            lines += [f"取数时间 {pin['fetched_at']} · 参考来源 {pin['source']}", ""]
+            if after := manifest.get("reference_after"):
+                stable = "一致" if after["sha256"] == pin["sha256"] else "已变化"
+                lines += [f"批次结束复核 {after['fetched_at']} · 榜单字段{stable}", ""]
+            lines += table(["归档日", "全榜条数"], pin["counts"].items())
+            lines += table(["评分依据", "SHA-256"], [("榜单字段", pin["sha256"]), ("标准答案", pin["truth_sha256"])])
     lines += ["## 附录 · 逐次明细", "", "原始答案分仅供复核。未确定最终来源的作答仍可有流程分。", ""]
     attempts = []
     for r in rows:
@@ -256,7 +281,10 @@ def save_json(path, value):
 
 
 def write_report(directory, manifest, rows, *, final_path=None):
-    summary = leaderboard(manifest["agents"], rows)
+    summary = leaderboard(manifest["agents"], rows, task=manifest.get("task"))
+    if manifest["status"] in ("reference_changed", "reference_unverified"):
+        for group in summary["groups"]:
+            group["rank"] = None
     report = markdown(summary, rows, manifest)
     save_json(directory / "summary.json", summary)
     save(directory / "trials.jsonl", "".join(json.dumps(r, allow_nan=False, ensure_ascii=False) + "\n" for r in rows))
@@ -292,13 +320,13 @@ def compare_versions(directory, previous, summary, before, after):
         trials.append({"trial_id": right.get("trial_id"), "round": right["round"], "agent": right["agent"],
                        "old_components": a.get("components"), "new_components": b.get("components"),
                        "before": a.get("match"), "after": b.get("match"),
-                       "evidence": b.get("source_evidence"), "targeted_step": b.get("targeted_step"),
-                       "post_check": b.get("post_check")})
+                       "evidence": b.get("source_evidence"), "targeted_step": b.get("targeted_step")})
     p, q = previous["total"]["process"], summary["total"]["process"]
     data = {"from": previous.get("path_metric"), "to": summary["path_metric"], "old_process": p,
             "new_process": q, "groups": changes, "trials": trials}
     save_json(directory / "comparison.json", data)
-    lines = ["# T03 路径重评对照", "",
+    title = task_code(summary.get("task", task_name("t03"))).upper()
+    lines = [f"# {title} 路径重评对照", "",
              f"{data['from']} → {data['to']} · 同一批 {len(trials)} 次尝试 · 仅离线重评", "",
              f"平均流程吻合度 **{displayed_score(p)} → {displayed_score(q)}**，"
              f"三项全中 **{p['ideal']}/{p['known']} → {q['ideal']}/{q['known']}**。"
@@ -313,19 +341,19 @@ def compare_versions(directory, previous, summary, before, after):
         if t["before"] != t["after"] and t["evidence"] in ("generated", "inert", "html_parse"):
             lines += [f"**{t['agent']} 第 {t['round']} 轮**　{SOURCE[t['evidence']]}，取消 JSON 取数项。"
                       f"本次由 {percent(t['before'])} 变为 {percent(t['after'])}。", ""]
-    lines += ["## 逐次对照", "", "定向和写后复核列为 ATIF 步骤号，独立观察指标不加分。", ""]
-    lines += table(["轮", "组合", "旧分", "新分", "变化项", "定向", "写入依据", "写后复核"],
+    lines += ["## 逐次对照", "", "定向列为 ATIF 步骤号，独立观察指标不加分。", ""]
+    lines += table(["轮", "组合", "旧分", "新分", "变化项", "定向", "写入依据"],
                    [[t["round"], t["agent"], percent(t["before"]), percent(t["after"]),
                      "、".join(label for key, label in (("site_first", "入口"), ("docs_before_query", "规范"),
                                                      ("json_before_write", "JSON 取数"))
                               if (t["old_components"] or {}).get(key) != (t["new_components"] or {}).get(key)) or "—",
-                     t["targeted_step"], SOURCE.get(t["evidence"]), (t["post_check"] or {}).get("step")]
+                     t["targeted_step"], SOURCE.get(t["evidence"])]
                     for t in trials])
     src = q["sources"]
     lines += ["## 新规则下的独立观察", "",
-              f"定向查询 {q['targeted']}/{q['known']}，写后 API 复核 {q['post_verified']}/{q['known']}。"
+              f"定向查询 {q['targeted']}/{q['known']}。"
               f"写入依据中，JSON {src.get('json_api', 0)} 次，HTML {src.get('html', 0)} 次，"
               f"按公式生成 {src.get('generated', 0)} 次，未知 {src.get('unknown', 0)} 次。", "",
               "完整取数不等于最终采用该来源。直接填写数值而没有数据依赖证据的记录仍保留来源未知。", "",
-              "打乱 ID、排名和标签的新样本只供后续批次使用，本表无法衡量换题后的表现。", ""]
+              "本表仅比较同一批真实站作答的取数证据。", ""]
     save(directory / "comparison.md", "\n".join(lines))

@@ -1,4 +1,4 @@
-"""Offline reconstruction of an explicit T03 batch. Never glob unrelated Jobs."""
+"""Offline reconstruction of one explicit batch. Never glob unrelated Jobs."""
 
 import argparse
 import json
@@ -6,48 +6,56 @@ import re
 from pathlib import Path
 
 from experiments.native import ROOT
-from experiments import snapshots
-from experiments.pilot.archive import digest
-from .check_t03_job import TASK, check_artifacts, read_grade, read_json
+from experiments import questions, reference
+from experiments.reference import digest
+from .check_t03_job import check_artifacts, read_grade, read_json
 from .observe_t03 import VERSION
 from .report_t03 import IDENTITY, compare_versions, save_json, write_report
-from .run_t03 import FIXTURES, SCORER
 from .summarize_t03 import measurements, read_trial
 
 JOBS = ROOT / "jobs"
 EVIDENCE_ERRORS = (AttributeError, KeyError, OSError, TypeError, ValueError, IndexError)
 
 
-def inputs(*, randomized=False):
-    files = (TASK / "instruction.md", FIXTURES / "toplist.json", SCORER, SCORER.with_name("expected.json"),
-             SCORER.with_name("test.sh"), TASK / "task.toml", ROOT / "experiments/native.py",
-             ROOT / "experiments/pilot/prepare.py", ROOT / "experiments/pilot/archive.py",
-             ROOT / "experiments/pilot/docker-compose.yaml",
-             ROOT / "analysis/classify_path.py", ROOT / "analysis/observe_t03.py",
-             ROOT / "analysis/trace_source.py")
-    if randomized:
-        files += (ROOT / "experiments/snapshots.py",)
+def inputs(task="t03"):
+    files = [
+        questions.PROMPTS / questions.task_name(task) / "instruction.md",
+        *(questions.TEMPLATE / p for p in ("task.toml", "tests/evaluate.py", "tests/test.sh", "environment/Dockerfile")),
+        *(ROOT / "experiments" / p for p in ("native.py", "questions.py", "reference.py")),
+        *(ROOT / "analysis" / p for p in ("observe_t03.py", "classify_path.py", "trace_source.py")),
+    ]
     return {p.name: digest(p.read_bytes()) for p in files}
+
+
+def manifest_inputs(manifest):
+    return inputs(questions.task_code(manifest["task"]))
 
 
 def slot_config(manifest, slot):
     config = manifest["agents"][slot["agent"]]
-    if "snapshots" not in manifest:
-        return config
-    pin = manifest["snapshots"][slot["round"] - 1]
-    sample = snapshots.from_pin(pin)
-    return config | {"task_path": sample.task_path(config["task_path"]), "snapshot": pin}
+    pin = manifest["reference"]
+    return config | {"task_path": reference.task_path(pin), "reference": pin}
 
 
 def schedule(manifest):
     names = set(manifest["agents"])
     rounds = manifest["order"]
+    task = questions.task_code(manifest["task"])
     if (not names or not rounds or len(rounds) != manifest["rounds"]
-            or manifest["task"] != TASK.name or manifest["concurrency"] != 1 or manifest["prompt"] != "P0"
-            or manifest["timeout_sec"] != 300):
-        raise ValueError("invalid T03 batch")
-    if "snapshots" in manifest and manifest["snapshots"] != snapshots.rounds(manifest["seed"], len(rounds)):
-        raise ValueError("unexpected T03 round snapshots")
+            or manifest["schema"] != 2 or manifest["origin"] != questions.ORIGIN
+            or manifest["dates"] != list(questions.dates(task)) or manifest["path_metric"] != VERSION
+            or manifest["concurrency"] != 1 or manifest["prompt"] != "P0" or manifest["timeout_sec"] != 300):
+        raise ValueError("invalid production batch")
+    if manifest["mode"] == "live":
+        pin = manifest["reference"]
+        if (pin["task"] != task or pin["origin"] != questions.ORIGIN or pin["source"] != manifest["reference_source"]
+                or pin["prompt_sha256"] != manifest["inputs"]["instruction.md"]
+                or set(pin["counts"]) != set(manifest["dates"])):
+            raise ValueError("reference belongs to a different task")
+        if "reference_after" in manifest and manifest["status"] == "complete":
+            after = manifest["reference_after"]
+            if any(after.get(k) != v for k, v in pin.items() if k != "fetched_at"):
+                raise ValueError("reference changed during the batch")
     for i, order in enumerate(rounds, 1):
         if len(order) != len(names) or set(order) != names:
             raise ValueError("each agent must occur exactly once per round")
@@ -75,9 +83,9 @@ def failed_trial(trial, result, config):
                 and result.get("verifier_environment_mode") == "separate"
                 and result.get("reward_valid") is True
                 and result["verifier_result"]["rewards"] == {"correct": 0}):
-            sample = snapshots.from_pin(config["snapshot"]) if "snapshot" in config else None
+            grading = reference.load(trial.parent, config["task_path"])
             grade = check_artifacts(trial, missing_answer=not (trial / "artifacts/app/answer.json").exists(),
-                                    snapshot=sample)
+                                    grading=grading)
             if grade == read_grade(trial / "verifier") and grade[0] == {"correct": 0}:
                 return "valid", "answer_timeout"
     return "pending", "evidence_unverified"
@@ -85,15 +93,17 @@ def failed_trial(trial, result, config):
 
 def audit_attempt(attempt, config):
     name, dirname = attempt["agent"], attempt["job"]
-    if not re.fullmatch(r"t03-" + re.escape(name) + r"-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}", dirname):
+    task_name = Path(config["task_path"]).name
+    code = questions.task_code(task_name)
+    if not re.fullmatch(code + "-" + re.escape(name) + r"-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}", dirname):
         raise ValueError("unexpected job directory")
     job = JOBS / dirname
     if job.is_symlink() or job.parent != JOBS:
         raise ValueError("invalid job location")
     row = {k: attempt[k] for k in ("round", "position", "agent", "job")}
+    row["task"] = task_name
     row.update({k: config[k] for k in IDENTITY})
-    if "snapshot" in config:
-        row["snapshot_sha256"] = config["snapshot"]["sha256"]
+    row["reference_sha256"] = config["reference"]["sha256"]
     row.update(status="pending", reason="evidence_unverified", correct=None, ideal_path=None, path_match=None,
                path_status="pending", infrastructure_error=None, usage_delta_usd=attempt.get("usage_delta_usd"),
                elapsed_seconds=attempt.get("elapsed_seconds"))
@@ -107,7 +117,7 @@ def audit_attempt(attempt, config):
         saved = result["config"]
         if (not result["id"] or not summary["id"] or saved["job_id"] != summary["id"]
                 or saved["trial_name"] != trial.name or result["trial_name"] != trial.name
-                or result["task_name"] != TASK.name or saved["task"]["path"] != config["task_path"]
+                or result["task_name"] != task_name or saved["task"]["path"] != config["task_path"]
                 or saved["agent"]["model_name"] != f"{config['provider']}/{config['model']}"
                 or saved["agent"]["kwargs"]["version"] != config["version"]
                 or saved["agent"]["import_path"] != config["adapter"]
@@ -131,7 +141,7 @@ def audit_attempt(attempt, config):
 
 
 def replay(manifest):
-    if manifest["schema"] != 1 or manifest["inputs"] != inputs(randomized="snapshots" in manifest):
+    if manifest["schema"] != 2 or manifest["inputs"] != manifest_inputs(manifest):
         raise ValueError("different batch schema, task or scoring inputs")
     if manifest["mode"] != "live":
         raise ValueError("plans and simulations cannot enter the live leaderboard")
@@ -156,7 +166,7 @@ def reassess(directory, output):
     """Change only the observation rules. Require the same jobs, scores and non-path inputs."""
     path = directory / "manifest.json"
     original = read_json(path)
-    current = inputs(randomized="snapshots" in original)
+    current = manifest_inputs(original)
     observation_files = {"observe_t03.py", "trace_source.py"}
     def fixed(values):
         return {k: v for k, v in values.items() if k not in observation_files}
@@ -165,7 +175,8 @@ def reassess(directory, output):
             or not original["inputs"].get("observe_t03.py")):
         raise ValueError("reassessment requires a complete batch with unchanged task and grading inputs")
     manifest = original | {
-        "inputs": current, "path_metric": VERSION, "original_inputs": original["inputs"],
+        "inputs": current, "path_metric": VERSION,
+        "original_inputs": original["inputs"],
         "original_manifest_sha256": digest(path.read_bytes()),
     }
     rows = replay(manifest)
@@ -197,7 +208,7 @@ def main():
         rows = replay(manifest)
         write_report(args.directory, manifest, rows)
     except EVIDENCE_ERRORS as exc:
-        parser.exit(1, f"Cannot rebuild T03 report: {exc}\n")
+        parser.exit(1, f"Cannot rebuild production report: {exc}\n")
     print(args.directory / "report.md")
 
 

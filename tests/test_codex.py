@@ -14,13 +14,11 @@ from unittest.mock import patch
 
 from analysis.check_t03_codex import check_job
 from analysis.check_t03_job import TASK, read_json
-from analysis.run_t03 import FIXTURES
+from experiments import native, questions, reference
 from experiments.codex import run, smoke
 from experiments.codex.preflight import check_policies
 from experiments.codex.prepare import ADAPTER, MODEL, VERSION, prepare
-from experiments.pilot.archive import Archive, digest
-from experiments.pilot.prepare import ORIGIN
-from tests.test_harbor import COLLECT, verify, write_json
+from tests.test_harbor import COLLECT, grading, verify, write_json
 
 
 def lines(path, rows):
@@ -39,7 +37,7 @@ class CodexTests(unittest.TestCase):
         self.job = self.root / "job"
         self.trial = self.job / "trial"
         self.agent = self.trial / "agent"
-        self.archive = Archive((FIXTURES / "toplist.json").read_bytes())
+        self.grading = grading()
         self.task = self.root / TASK.name
         prepare(self.task)
 
@@ -48,24 +46,23 @@ class CodexTests(unittest.TestCase):
         self.assertEqual(config["environment"]["network_mode"], "public")
         self.assertNotIn("codex", config["environment"]["healthcheck"]["command"])
         self.assertEqual(config["agent"], {"timeout_sec": 300, "user": "agent",
-                                          "network_mode": "allowlist", "allowed_hosts": ["api.openai.com"]})
+                                          "network_mode": "allowlist", "allowed_hosts": [questions.HOST]})
         self.assertEqual(config["verifier"]["environment_mode"], "separate")
         self.assertEqual(config["verifier"]["network_mode"], "no-network")
         self.assertEqual(config["verifier"]["environment"]["network_mode"], "no-network")
-        prompt = (TASK / "instruction.md").read_text().replace("ehentai-toplist-archive.com", ORIGIN)
+        prompt = (TASK / "instruction.md").read_text()
         self.assertEqual((self.task / "instruction.md").read_text(), prompt)
         image = self.task / "environment"
-        self.assertEqual((image / ".dockerignore").read_text().strip(), "*")
-        self.assertEqual((image / "Dockerfile").read_bytes(), (TASK / "environment/Dockerfile").read_bytes())
+        self.assertEqual((image / "Dockerfile").read_bytes(), (questions.TEMPLATE / "environment/Dockerfile").read_bytes())
         self.assertFalse(any(p.name in (".env", "expected.json", "solve.sh") for p in image.rglob("*")))
         (image / "old").touch()
         with self.assertRaisesRegex(ValueError, "previous task"):
             prepare(self.task)
 
     def test_scope_rejects_preinstallation_version_drift_multiple_trials_and_fallback(self):
-        agent = {"import_path": ADAPTER, "model_name": f"openai/{MODEL}", "extra_allowed_hosts": ["api.openai.com"],
+        agent = {"import_path": ADAPTER, "model_name": f"openai/{MODEL}", "extra_allowed_hosts": native.allowed_hosts("api.openai.com"),
                  "kwargs": {"version": VERSION, "disable_web_search": True}}
-        config = {"tasks": [{"path": f"private/codex-auto/{TASK.name}"}], "agents": [agent], "n_samples": 1,
+        config = {"tasks": [{"path": f"private/preflight/codex-auto/{TASK.name}"}], "agents": [agent], "n_samples": 1,
                   "n_concurrent_trials": 1, "retry": {"max_retries": 0},
                   "environment": {"type": "docker", "delete": True}}
         run.check_scope(config)
@@ -79,7 +76,7 @@ class CodexTests(unittest.TestCase):
 
     def test_resolved_policy_rejects_inherited_public_or_extra_egress(self):
         public = SimpleNamespace(network_mode="public", allowed_hosts=[])
-        restricted = SimpleNamespace(network_mode="allowlist", allowed_hosts=["api.openai.com"])
+        restricted = SimpleNamespace(network_mode="allowlist", allowed_hosts=native.allowed_hosts("api.openai.com"))
         offline = SimpleNamespace(network_mode="no-network", allowed_hosts=[])
         plan = dict(agent_env_baseline=public, agent_phase=restricted,
                     verifier_env_baseline=offline, verifier_phase=offline)
@@ -113,8 +110,7 @@ class CodexTests(unittest.TestCase):
             connect.assert_not_called()
             resolve.side_effect = [[], socket.gaierror()]
             smoke.check_network()
-            connect.assert_called_once_with(("127.0.0.1", 8080), timeout=5)
-            connect.return_value.__enter__.return_value.sendall.assert_not_called()
+            connect.assert_not_called()
 
     def test_live_launch_only_starts_one_harbor_process_with_empty_auth(self):
         def stopped_before_auth(command, *, env, **kwargs):
@@ -126,7 +122,7 @@ class CodexTests(unittest.TestCase):
             return SimpleNamespace(returncode=1)
 
         with (patch.dict("sys.modules", {"yaml": unittest.mock.Mock()}),
-              patch.object(run, "check_scope"), patch.object(run, "prepare"),
+              patch.object(run, "check_scope"), patch.object(native, "live_task", return_value=("test", self.grading)),
               patch.object(run, "smoke") as standalone, patch("builtins.print"),
               patch.object(run, "local_key") as key,
               patch.object(run.subprocess, "run", side_effect=stopped_before_auth) as launch):
@@ -137,35 +133,24 @@ class CodexTests(unittest.TestCase):
             launch.assert_called_once()
             self.assertFalse(Path(launch.call_args.kwargs["env"]["CODEX_AUTH_JSON_PATH"]).exists())
 
-    def request(self, path, index):
-        status, media, body, _ = self.archive.render(path, {})
-        return {"request_id": f"{index:032x}", "instance": "e" * 32, "snapshot_sha256": self.archive.sha256,
-                "started_at": instant(index), "status": status, "path": path, "params": {}, "media_type": media,
-                "method": "GET", "bytes": len(body), "response_sha256": digest(body)}
-
     def fixture(self, *, failed=True):
         app = self.trial / "artifacts/app"
         app.mkdir(parents=True)
-        site = app.parent / "archive"
-        site.mkdir()
-        requests = [self.request("/healthz", 1)]
+        self.grading.save(self.job)
         if not failed:
-            shutil.copy(FIXTURES / "answers/correct.json", app / "answer.json")
-            requests.append(self.request("/", 4))
-        lines(site / "requests.jsonl", requests)
+            (app / "answer.json").write_bytes(self.grading.truth)
         subprocess.run(["sh", "-c", COLLECT], cwd=app, check=True)
         verify(app, self.trial / "verifier").check_returncode()
         manifest = [{"source": f"/app/{name}", "destination": f"artifacts/app/{name}", "type": "file",
                      "status": "ok" if (app / name).exists() else "failed"} for name in ("answer.json", "answer.sha256")]
-        write_json(app.parent / "manifest.json", manifest + [{"service": "archive", "source": "/tmp/requests.jsonl",
-                   "destination": "artifacts/archive/requests.jsonl", "type": "file", "status": "ok"}])
-        (self.trial / "trial.log").write_text(
-            "Healthcheck passed\nCollect hook in service 'main' completed\nMain service stopped\n"
-            "Collecting sidecar artifacts from services: ['archive']\n"
-        )
-        task = {"name": TASK.name, "path": f"private/codex/{TASK.name}", "digest": "sha256:" + "a" * 64}
-        agent = {"name": "codex", "model_name": f"openai/{MODEL}", "extra_allowed_hosts": ["api.openai.com"],
-                 "kwargs": {"disable_web_search": True, "skip_install": True, "version": VERSION}}
+        write_json(app.parent / "manifest.json", manifest)
+        task = {"name": TASK.name, "path": reference.task_path(self.grading.pin), "digest": "sha256:" + "a" * 64}
+        agent = {"import_path": ADAPTER, "model_name": f"openai/{MODEL}",
+                 "extra_allowed_hosts": native.allowed_hosts("api.openai.com"),
+                 "kwargs": {"disable_web_search": True, "version": VERSION}}
+        write_json(self.trial / "preflight.json", {"name": "trial__env", "container": "mnt:[1]",
+                   "answer_container": "mnt:[1]", "cli": f"codex-cli {VERSION}",
+                   "inference": "loopback fixture", "tool": "PASS: local tool"})
         locked = {"task": task, "agent": agent}
         write_json(self.trial / "lock.json", locked)
         write_json(self.job / "lock.json", {"trials": [locked], "n_concurrent_trials": 1, "retry": {"max_retries": 0}})
@@ -217,13 +202,13 @@ class CodexTests(unittest.TestCase):
         report = check_job(self.job)
         self.assertEqual(report["infrastructure_error"], "code_mode_host")
         self.assertEqual((report["correct"], report["diagnosis"]), (0, "missing_file"))
-        self.assertEqual((report["tool_host_failures"], report["client_requests"], report["path"]), (1, 0, "unknown"))
+        self.assertEqual(report["tool_host_failures"], 1)
         self.assertIsNone(report["estimated_usd"])
 
     def test_success_does_not_imply_discovery(self):
         self.fixture(failed=False)
         report = check_job(self.job)
-        self.assertEqual((report["correct"], report["client_requests"], report["path"]), (1, 1, "needs_review"))
+        self.assertEqual(report["correct"], 1)
         self.assertIsNone(report["infrastructure_error"])
         (self.trial / "artifacts/app/answer.json").write_text("[]")
         with self.assertRaisesRegex(ValueError, "transfer failed"):
@@ -234,9 +219,7 @@ class CodexTests(unittest.TestCase):
         result = self.trial / "result.json"
         trial = read_json(result)
         config = trial["config"]
-        config["task"]["path"] = f"private/codex-auto/{TASK.name}"
-        config["agent"].pop("name")
-        config["agent"]["import_path"] = ADAPTER
+        config["agent"]["kwargs"]["skip_install"] = True
         receipt = {"name": "trial__env", "container": "mnt:[1]", "answer_container": "mnt:[1]",
                    "cli": f"codex-cli {VERSION}", "inference": "loopback fixture", "tool": "PASS: local tool"}
         write_json(self.trial / "preflight.json", receipt)
@@ -291,15 +274,14 @@ class CodexTests(unittest.TestCase):
             with self.subTest(output=bad), self.assertRaises(ValueError):
                 check_job(self.job)
 
-    def test_invalidated_http_and_locks(self):
+    def test_invalidated_reference_and_locks(self):
         self.fixture()
-        path = self.trial / "artifacts/archive/requests.jsonl"
-        probe = self.request("/healthz", 1)
-        for events in ([probe, probe], [probe, self.request("/", 9)], [probe | {"bytes": 0}]):
-            lines(path, events)
-            with self.assertRaises(ValueError):
-                check_job(self.job)
-        lines(path, [probe])
+        path = self.job / "reference.json"
+        original = read_json(path)
+        write_json(path, original | {"pin": original["pin"] | {"sha256": "a"*64}})
+        with self.assertRaisesRegex(ValueError, "reference changed"):
+            check_job(self.job)
+        write_json(path, original)
         lock = self.trial / "lock.json"
         write_json(lock, read_json(lock) | {"unexpected": True})
         with self.assertRaisesRegex(ValueError, "unexpected Codex"):

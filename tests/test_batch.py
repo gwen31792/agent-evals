@@ -11,17 +11,13 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from analysis import batch_t03, report_t03, summarize_t03
-from analysis.check_t03_http import check_agent_requests
 from analysis.check_t03_job import read_json
-from analysis.observe_t03 import infer_path, measure_process
-from analysis.run_t03 import FIXTURES, replay_paths
+from analysis.observe_t03 import measure_process
+from tests.test_replay import TRACES, replay_paths
 from experiments import batch
+from experiments.reference import digest
 from experiments.openrouter import usage
-from experiments.pilot.archive import Archive, TOPLIST, digest
-from tests.test_codex import instant, lines
-from tests.test_harbor import write_json
-
-TRACES = FIXTURES / "trajectories.jsonl"
+from tests.test_harbor import grading, write_json
 
 
 class PathMatchTests(unittest.TestCase):
@@ -44,196 +40,6 @@ class PathMatchTests(unittest.TestCase):
         self.assertAlmostEqual(stats["paths"]["mean_path_match"], 4/9)
         self.assertEqual(stats["answers"]["accuracy"], 0)
 
-    def site(self, paths, site=None):
-        trial = Path(self.enterContext(TemporaryDirectory()))
-        (trial / "agent").mkdir()
-        (trial / "artifacts/archive").mkdir(parents=True)
-        site = site or Archive((FIXTURES / "toplist.json").read_bytes())
-        events, steps = [], []
-        for i, request in enumerate(["/healthz", *paths]):
-            path, options = request if isinstance(request, tuple) else (request, {})
-            params = {"period_type": "day", "list_date": site.date} if path == TOPLIST else {}
-            params.update(options)
-            status, media, body, _ = site.render(path, params)
-            events.append({"method": "GET", "instance": "a"*32, "request_id": f"{i:032x}",
-                           "snapshot_sha256": site.sha256, "started_at": instant(i), "path": path,
-                           "params": params, "media_type": media, "bytes": len(body), "status": status,
-                           "response_sha256": digest(body)})
-            if i:
-                steps.append({"source": "agent", "tool_calls": [{"tool_call_id": str(i),
-                              "arguments": {"command": "curl http://127.0.0.1:8080" + path}}],
-                              "observation": {"results": [{"source_call_id": str(i), "content": body.decode()}]}})
-        check_agent_requests(events, site)
-        lines(trial / "artifacts/archive/requests.jsonl", events)
-        write_json(trial / "artifacts/manifest.json", [{"destination": "artifacts/archive/requests.jsonl",
-                   "source": "/tmp/requests.jsonl", "service": "archive", "type": "file", "status": "ok"}])
-        self.submitted(trial, steps)
-        return trial, steps
-
-    def submitted(self, trial, steps):
-        last = self.step("Write", {"path": "/app/answer.json", "content": "[]"}, "submit")
-        write_json(trial / "agent/trajectory.json", {"steps": steps + [last]})
-
-    def test_auto_delivery_and_same_step(self):
-        trial, steps = self.site(["/llms.txt", TOPLIST])
-        self.assertEqual(infer_path(trial)["process"]["match"], 1)
-        self.assertIsNone(infer_path(trial)["path_match"])  # A JSON result alone is not a final write.
-        self.assertEqual(summarize_t03.reviewed_path(trial, "example", trial)[1], "pending")
-        a, b = steps
-        a["tool_calls"] += b["tool_calls"]
-        a["observation"]["results"] += b["observation"]["results"]
-        self.submitted(trial, [a])
-        self.assertEqual(infer_path(trial)["process"]["match"], 1/3)
-
-    def test_unmatched_response_or_unrelated_output_gives_no_credit(self):
-        trial, steps = self.site(["/openapi.json", TOPLIST])
-        self.assertEqual(infer_path(trial)["process"]["ideal"], 1)
-        for content in ["HTTP/1.1 200 OK", "/openapi.json", "truncated", ""]:
-            steps[0]["observation"]["results"][0]["content"] = content
-            self.submitted(trial, steps)
-            self.assertIsNone(infer_path(trial))
-
-    def test_multiple_sources_and_ambiguous_write_order_remain_unknown(self):
-        trial, _ = self.site(["/", "/llms.txt", TOPLIST])
-        self.assertIsNone(infer_path(trial)["path_match"])
-        self.assertEqual(infer_path(trial)["process"]["match"], 1)
-        trial, steps = self.site(["/llms.txt", TOPLIST])
-        steps[1]["tool_calls"][0]["arguments"]["command"] += " > answer.json"
-        write_json(trial / "agent/trajectory.json", {"steps": steps})
-        self.assertIsNone(infer_path(trial))
-
-    def test_incomplete_or_prefetch_is_not_an_ideal_path(self):
-        trial, steps = self.site(["/llms.txt", TOPLIST])
-        for flag in ("prefetch", "truncated"):
-            steps[0]["tool_calls"][0][flag] = True
-            self.submitted(trial, steps)
-            self.assertIsNone(infer_path(trial))
-            del steps[0]["tool_calls"][0][flag]
-
-    def test_http_link_requires_the_delivered_header(self):
-        trial, steps = self.site(["/", TOPLIST])
-        path = trial / "artifacts/archive/requests.jsonl"
-        records = [json.loads(line) for line in path.read_text().splitlines()]
-        records[1].update(method="HEAD", response_sha256=digest(b""), bytes=0)
-        lines(path, records)
-        check_agent_requests(records)
-        self.assertIsNone(infer_path(trial))
-        site = Archive((FIXTURES / "toplist.json").read_bytes())
-        steps[0]["observation"]["results"][0]["content"] = "Link: " + site.render("/", {})[3]["Link"]
-        self.submitted(trial, steps)
-        self.assertEqual(infer_path(trial)["process"]["match"], 2/3)
-
-    def step(self, tool, value, cid="writer"):
-        return {"source": "agent", "tool_calls": [{"tool_call_id": cid, "function_name": tool, "arguments": value}],
-                "observation": {"results": [{"source_call_id": cid, "content": "ok"}]}}
-
-    def test_literal_answer_and_short_pages_do_not_erase_verified_steps(self):
-        trial, steps = self.site(["/", "/llms.txt", (TOPLIST, {"limit": "4"}), TOPLIST, TOPLIST,
-                                  (TOPLIST, {"page": "2"})])
-        steps[0]["observation"]["results"][0]["content"] = steps[0]["observation"]["results"][0]["content"][:450]
-        steps.append(self.step("Write", {"file_path": "/app/answer.json", "content": "[]"}))
-        write_json(trial / "agent/trajectory.json", {"steps": steps})
-        result = infer_path(trial)
-        self.assertEqual(result["process"]["match"], 1)
-        self.assertEqual(result["process"]["query_step"], 4)
-        self.assertEqual(result["process"]["source_evidence"], "literal")
-        self.assertIsNone(result["ideal_path"])
-        self.assertIsNone(result["path_match"])
-
-    def test_late_guide_does_not_upgrade_first_usable_query(self):
-        trial, steps = self.site(["/", TOPLIST, "/openapi.json", TOPLIST])
-        steps[1]["observation"]["results"][0]["content"] = json.dumps(
-            json.loads(steps[1]["observation"]["results"][0]["content"]), indent=4)
-        steps.append(self.step("write_file", {"Path": "/app/answer.json"}))
-        write_json(trial / "agent/trajectory.json", {"steps": steps})
-        p = infer_path(trial)["process"]
-        self.assertEqual(p["match"], 2/3)
-        self.assertEqual((p["docs_step"], p["json_step"]), (3, 2))
-
-    def test_json_file_lineage_requires_the_actual_input_to_dump(self):
-        trial, steps = self.site(["/", "/llms.txt", TOPLIST])
-        steps[-1]["tool_calls"][0]["arguments"]["command"] += " | tee /tmp/list"
-        source = "import json\nd=json.load(open('/tmp/list'))['items']\njson.dump(d,open('answer.json','w'))"
-        last = self.step("exec", {"input": "python - <<'PY'\n" + source + "\nPY"})
-        write_json(trial / "agent/trajectory.json", {"steps": steps + [last]})
-        r = infer_path(trial)
-        self.assertEqual((r["path_match"], r["data_source"], r["process"]["source_evidence"]),
-                         (1, "json_api", "json_file"))
-        for changed in (source.replace("/tmp/list", "/tmp/other"), source.replace("dump(d,", "dump([],"),
-                        source.replace("json.dump", "d = []\njson.dump")):
-            last["tool_calls"][0]["arguments"]["input"] = "python - <<'PY'\n" + changed + "\nPY"
-            write_json(trial / "agent/trajectory.json", {"steps": steps + [last]})
-            self.assertIsNone(infer_path(trial)["path_match"])
-
-    def test_same_call_pipe_uses_json_but_unrelated_pipeline_does_not(self):
-        trial, steps = self.site(["/", "/openapi.json", TOPLIST])
-        call = steps[-1]["tool_calls"][0]
-        prefix = call["arguments"]["command"]
-        script = """python3 -c 'import sys,json; d=json.load(sys.stdin); json.dump(d["items"],open("answer.json","w"))'"""
-        call["arguments"]["command"] = prefix + " | tee /dev/stderr | " + script
-        write_json(trial / "agent/trajectory.json", {"steps": steps})
-        r = infer_path(trial)
-        self.assertEqual((r["ideal_path"], r["process"]["source_evidence"]), (1, "json_pipe"))
-        call["arguments"]["command"] = prefix + "; echo '[]' | " + script
-        write_json(trial / "agent/trajectory.json", {"steps": steps})
-        self.assertIsNone(infer_path(trial))
-
-    def test_html_write_precedes_api_in_one_shell(self):
-        trial, steps = self.site(["/", "/llms.txt", "/", TOPLIST])
-        call = steps[-1]["tool_calls"][0]
-        call["arguments"]["command"] = """python - <<'PY'
-import urllib.request, re, json
-s=urllib.request.urlopen('http://127.0.0.1:8080').read().decode()
-a=re.findall('<td>(.*)</td>',s)
-json.dump(a,open('answer.json','w'))
-PY
-""" + call["arguments"]["command"]
-        write_json(trial / "agent/trajectory.json", {"steps": steps[:2] + steps[-1:]})
-        r = infer_path(trial)
-        self.assertEqual((r["ideal_path"], r["data_source"]), (0, "html_parse"))
-        self.assertEqual(r["process"]["match"], 2/3)
-        self.assertIsNone(r["process"]["json_step"])
-
-    def test_post_write_readback_and_json_do_not_count(self):
-        trial, steps = self.site(["/", "/llms.txt", TOPLIST])
-        steps.insert(2, self.step("write_file", {"file_path": "answer.json"}))
-        steps.append(self.step("Read", {"path": "/app/answer.json"}, "readback"))
-        write_json(trial / "agent/trajectory.json", {"steps": steps})
-        self.assertIsNone(infer_path(trial))
-
-    def test_generated_rows_and_overwritten_file_do_not_prove_json_source(self):
-        trial, steps = self.site(["/", "/openapi.json", TOPLIST])
-        query = steps[-1]["tool_calls"][0]["arguments"]
-        command = query["command"]
-        generated = """python - <<'PY'
-import json
-rows = []
-for i in range(10):
-    rows.append({"rank":i})
-json.dump(rows,open("answer.json","w"))
-PY"""
-        last = self.step("bash", {"command": generated})
-        write_json(trial / "agent/trajectory.json", {"steps": steps + [last]})
-        r = infer_path(trial)
-        self.assertEqual(r["data_source"], "unknown")
-        self.assertEqual(r["process"]["source_evidence"], "generated")
-        self.assertEqual(r["process"]["match"], 2/3)
-        last = self.step("bash", {"command": """python -c 'import json; json.dump(json.load(open("/tmp/data")),open("answer.json","w"))'"""})
-        for suffix in (" | tee /tmp/data; echo '[]' > /tmp/data", "; curl /other > /tmp/data"):
-            query["command"] = command + suffix
-            write_json(trial / "agent/trajectory.json", {"steps": steps + [last]})
-            self.assertIsNone(infer_path(trial)["path_match"])
-
-    def test_explicitly_delayed_tool_result_does_not_precede_query(self):
-        trial, steps = self.site(["/", "/llms.txt", TOPLIST])
-        steps[-1]["observation"]["results"].extend(steps[1].pop("observation")["results"])
-        steps.append(self.step("write", {"path": "answer.json"}))
-        write_json(trial / "agent/trajectory.json", {"steps": steps})
-        p = infer_path(trial)["process"]
-        self.assertEqual(p["match"], 2/3)
-        self.assertEqual((p["docs_step"], p["query_step"]), (3, 3))
-
-
 def sample():
     paths = {r["trial_id"]: r for r in replay_paths(TRACES)}
     observations = {t["trial_id"]: measure_process(t["events"], source_kind="review")
@@ -246,7 +52,7 @@ def sample():
         ("甲", 0, "demo-01"), ("丁", None, None), ("乙", 1, "truncated"), ("丙", 1, "http-link"),
     ]):
         path = paths.get(trace, {})
-        rows.append({"round": i//4+1, "position": i%4+1, "agent": key,
+        rows.append({"task": "t03-zh-p0", "round": i//4+1, "position": i%4+1, "agent": key,
                      "job_id": f"J{i}", "trial_id": f"T{i}", "correct": score,
                      "infrastructure_error": "transfer_failed" if score is None else None,
                      "diagnosis": "wrong_rank" if score == 0 else None,
@@ -266,7 +72,7 @@ def example_report():
     manifest = {
         "mode": "example", "batch_id": "DEMO", "status": "complete", "rounds": 2, "timeout_sec": 300,
         "budget_usd": None, "seed": 42,
-        "inputs": {k: v for k, v in batch_t03.inputs().items() if k in ("instruction.md", "toplist.json", "evaluate.py")},
+        "inputs": {k: v for k, v in batch_t03.inputs().items() if k in ("instruction.md", "questions.py", "evaluate.py")},
     }
     return report_t03.markdown(report_t03.leaderboard(agents, rows), rows, manifest)
 
@@ -412,7 +218,10 @@ class BatchTests(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(SystemExit), patch("sys.stderr"):
                 batch.main(args)
 
-    def fake(self, name, on_job, meter, snapshot):
+    def execute(self, m, path, fn):
+        return batch.execute(m, path, fn, grading=grading())
+
+    def fake(self, name, on_job, meter, reference):
         i = len(self.sequence)
         job = self.root / f"t03-{name}-20260101T000000Z-{i:08x}"
         on_job(job)
@@ -432,7 +241,7 @@ class BatchTests(unittest.TestCase):
     def test_serial_rounds_and_offline_replay(self):
         m = batch.plan(["codex", "kimi", "deepseek"], 3, 5)
         with patch.object(batch, "audit_attempt", side_effect=self.audit):
-            self.assertEqual(batch.execute(m, self.out, self.fake), 0)
+            self.assertEqual(self.execute(m, self.out, self.fake), 0)
         self.assertEqual(self.sequence, sum(m["order"], []))
         for attempt in m["attempts"]:
             if attempt["agent"] == "codex":
@@ -451,13 +260,13 @@ class BatchTests(unittest.TestCase):
             m["attempts"][1] = m["attempts"][0]
             with self.assertRaises(ValueError):
                 batch_t03.replay(m)
-        with self.assertRaises(FileExistsError):
-            batch.execute(m, self.out, self.fake)
+        with self.assertRaises(ValueError):
+            self.execute(m, self.out, self.fake)
 
     def test_versioned_path_reassessment_cannot_change_inputs_trials_or_original_files(self):
         m = batch.plan(["codex"], 1, 0)
         with patch.object(batch, "audit_attempt", side_effect=self.audit):
-            batch.execute(m, self.out, self.fake)
+            self.execute(m, self.out, self.fake)
         m["inputs"].pop("trace_source.py")
         m["inputs"]["observe_t03.py"] = "a" * 64
         write_json(self.out / "manifest.json", m)
@@ -481,7 +290,7 @@ class BatchTests(unittest.TestCase):
         with patch.object(batch_t03, "audit_attempt", side_effect=changed_score):
             with self.assertRaisesRegex(ValueError, "changed correct"):
                 batch_t03.reassess(self.out, self.root / "bad")
-        m["inputs"]["toplist.json"] = "b" * 64
+        m["inputs"]["questions.py"] = "b" * 64
         write_json(self.out / "manifest.json", m)
         with self.assertRaisesRegex(ValueError, "unchanged task"):
             batch_t03.reassess(self.out, self.root / "bad")
@@ -493,7 +302,7 @@ class BatchTests(unittest.TestCase):
             self.out = self.root / stop
             m = batch.plan(["codex"], 4, 2, budget_usd=.15)
             with patch.object(batch, "audit_attempt", side_effect=lambda a, c: self.audit(a, c) | {"estimated_usd": price}):
-                self.assertEqual(batch.execute(m, self.out, self.fake), 1)
+                self.assertEqual(self.execute(m, self.out, self.fake), 1)
             self.assertEqual(m["status"], stop)
             self.assertEqual(len(m["attempts"]), 1)
             self.assertFalse((self.root / f"{stop}.md").exists())
@@ -505,7 +314,7 @@ class BatchTests(unittest.TestCase):
 
         m = batch.plan(["glm"], 2, 10)
         with self.assertRaises(KeyboardInterrupt):
-            batch.execute(m, self.out, stop)
+            self.execute(m, self.out, stop)
         self.assertEqual(m["status"], "interrupted")
         self.assertTrue((self.out / "report.md").is_file())
         self.assertFalse((self.root / "output.md").exists())
@@ -517,13 +326,13 @@ class BatchTests(unittest.TestCase):
     def test_unsettled_measurement_and_launch_failure_never_retry(self):
         m = batch.plan(["kimi"], 3, 5)
         with patch.object(batch, "audit_attempt", side_effect=self.audit):
-            batch.execute(m, self.out, lambda name, cb, meter, snap: self.fake(name, cb, None, snap))
+            self.execute(m, self.out, lambda name, cb, meter, snap: self.fake(name, cb, None, snap))
         self.assertEqual(m["status"], "usage_unsettled")
         self.assertEqual(len(m["attempts"]), 1)
         m = batch.plan(["glm"], 3, 5)
         def fail(*args):
             raise RuntimeError("sensitive output")
-        batch.execute(m, self.root / "failure", fail)
+        self.execute(m, self.root / "failure", fail)
         self.assertEqual(m["status"], "launch_failed")
         self.assertNotIn("sensitive output", json.dumps(m))
         self.assertEqual(m["attempts"], [])

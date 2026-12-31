@@ -109,7 +109,7 @@ class MatrixTests(unittest.TestCase):
             for filename in ("agent.py", "job.yaml"):
                 self.assertTrue((profile.here / filename).is_file(), filename)
             job = profile.load_job()
-            self.assertEqual(job["tasks"], [{"path": f"private/{name}/t03-zh-p0"}])
+            self.assertEqual(job["tasks"], [{"path": f"private/preflight/{name}/t03-zh-p0"}])
             agent, = job["agents"]
             self.assertEqual(agent["model_name"], f"openrouter/{model}")
             self.assertEqual(agent["kwargs"]["version"], version)
@@ -137,19 +137,19 @@ class MatrixTests(unittest.TestCase):
     def test_same_task_with_only_the_inference_host_changed(self):
         with TemporaryDirectory() as temp:
             direct = Path(temp) / "direct"
-            snapshot = codex_task.prepare(direct)
+            codex_task.prepare(direct)
             for name, profile in PROFILES.items():
                 prepare = run.AGENTS[name].prepare
                 routed = Path(temp) / name
-                self.assertEqual(profile.destination, native.ROOT / "private" / name / "t03-zh-p0")
-                self.assertEqual(prepare(routed), snapshot)
-                self.assertEqual(prepare(routed), snapshot)
+                self.assertEqual(profile.destination, native.ROOT / "private/preflight" / name / "t03-zh-p0")
+                self.assertEqual(prepare(routed), routed)
+                self.assertEqual(prepare(routed), routed)
                 for path in direct.rglob("*"):
                     if path.is_file():
                         actual = routed / path.relative_to(direct)
                         self.assertEqual(actual.read_bytes(), path.read_bytes().replace(b"api.openai.com", b"openrouter.ai"))
                 config = tomllib.loads((routed / "task.toml").read_text())
-                self.assertEqual(config["agent"]["allowed_hosts"], ["openrouter.ai"])
+                self.assertEqual(config["agent"]["allowed_hosts"], ["ehentai-toplist-archive.com"])
                 self.assertEqual(config["verifier"]["environment"]["network_mode"], "no-network")
                 (routed / "instruction.md").write_text("changed")
                 with self.assertRaisesRegex(ValueError, "previous task"):
@@ -163,12 +163,12 @@ class MatrixTests(unittest.TestCase):
             launch.assert_not_called()
             self.assertEqual(run.main(["--dry-run"]), 0)
             self.assertEqual(launch.call_args_list, [
-                call(name, live=False, smoke_only=False)
+                call(name, live=False, smoke_only=False, task="t03")
                 for name in ("codex", "claude", "gemini", "deepseek", "kimi", "qwen", "glm")
             ])
         with patch.object(run.codex, "run", return_value=0) as direct:
             run.run("codex", live=True)
-            direct.assert_called_once_with(live=True, smoke_only=False)
+            direct.assert_called_once_with(live=True, smoke_only=False, task="t03")
 
     @unittest.skipUnless(importlib.util.find_spec("dotenv"), "requires the optional Harbor installation")
     def test_only_requested_key_from_private_file(self):
@@ -213,14 +213,15 @@ class MatrixTests(unittest.TestCase):
                 self.assertTrue("--dry-run" in command or command[-2:] == ["experiments.openrouter.preflight", name])
                 return SimpleNamespace(returncode=0)
 
-            with (self.subTest(name=name), patch.dict(os.environ, ambient), patch.object(Harness, "prepare"),
+            with (self.subTest(name=name), patch.dict(os.environ, ambient), patch.object(native, "live_task", return_value=("test", None)),
+                  patch.object(native, "validate_plan", return_value=0),
                   patch("builtins.print"), patch.object(native, "local_key") as key,
                   patch.object(subprocess, "run", side_effect=launch) as start):
                 self.assertEqual(run.run(name), 0)
                 self.assertEqual(run.run(name, smoke_only=True), 0)
                 with self.assertRaisesRegex(RuntimeError, "before key injection"):
                     run.run(name, live=True)
-                self.assertEqual(start.call_count, 3)
+                self.assertEqual(start.call_count, 2)
                 key.assert_not_called()
 
 

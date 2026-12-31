@@ -1,6 +1,6 @@
 schema_version: 2
 tasks:
-  - path: private/deepseek/t03-zh-p0
+  - path: private/preflight/deepseek/t03-zh-p0
 agents:
   - import_path: experiments.deepseek.agent:CheckedDeepSeek
     model_name: openrouter/deepseek/deepseek-v4.1-flash-1214
@@ -8,7 +8,7 @@ agents:
     model_api_format: openai_chat_completions
     model_api_key_name: OPENROUTER_API_KEY
     override_setup_timeout_sec: 600
-    extra_allowed_hosts: [openrouter.ai]
+    extra_allowed_hosts: [ehentai-toplist-archive.com, openrouter.ai]
     kwargs:
       version: "0.4.0-rc.2"
       disable_web_search: true
@@ -19,7 +19,3 @@ retry:
 environment:
   type: docker
   delete: true
-artifacts:
-  - service: archive
-    source: /tmp/requests.jsonl
-    destination: archive/requests.jsonl

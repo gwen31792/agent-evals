@@ -6,13 +6,12 @@ import math
 import re
 from pathlib import Path
 
-from experiments.codex.prepare import ADAPTER, DESTINATION, MODEL, ROOT, VERSION
-from experiments.pilot.prepare import ORIGIN
-from experiments.snapshots import for_task
-from .check_t03_http import (
-    archive_log, check_agent_requests as check_requests, check_collection, log_lines, read_lines, single_trial, timestamp,
-)
-from .check_t03_job import TASK, check_artifacts, read_grade, read_json
+from experiments.codex.prepare import ADAPTER, MODEL, VERSION
+from experiments.questions import instruction
+from experiments import reference
+from experiments.native import allowed_hosts
+from .evidence import log_lines, read_lines, single_trial, timestamp
+from .check_t03_job import check_artifacts, read_grade, read_json
 
 
 def tool_output_text(output):
@@ -27,7 +26,7 @@ def tool_output_text(output):
     raise ValueError("unsupported native tool output; review the original session")
 
 
-def check_session(agent, execution):
+def check_session(agent, execution, task="t03"):
     """Match the CLI thread, native events and ATIF v1 by identity, not row number."""
     trajectory = read_json(agent / "trajectory.json")
     session = trajectory["session_id"]
@@ -52,7 +51,7 @@ def check_session(agent, execution):
         raise ValueError("Codex CLI and ATIF thread mismatch")
     usage, = [e["usage"] for e in cli if e.get("type") == "turn.completed"]
     steps = trajectory["steps"]
-    prompt = (TASK / "instruction.md").read_text(encoding="utf-8").replace("ehentai-toplist-archive.com", ORIGIN)
+    prompt = instruction(task)
     if not any(s["source"] == "user" and s["message"].strip() == prompt.strip() for s in steps):
         raise ValueError("missing original P0 prompt")
     if any(s.get("model_name") not in (None, MODEL) for s in steps):
@@ -106,19 +105,16 @@ def check_job(job):
     lock = read_json(job / "lock.json")
     locked = read_json(trial / "lock.json")
     info = result["agent_info"]
-    # The two pre-migration jobs have their own task path and an explicit
-    # skip_install flag. Never treat that configuration as a new install.
-    task_path = config["task"]["path"]
-    legacy = task_path == f"private/codex/{TASK.name}"
-    snapshot = None if legacy else for_task(task_path, DESTINATION.relative_to(ROOT).as_posix())
+    grading = reference.load(job, config["task"]["path"])
     if (
-        (agent.get("name"), agent.get("import_path")) != (("codex", None) if legacy else (None, ADAPTER))
+        (agent.get("name"), agent.get("import_path")) != (None, ADAPTER)
         or agent["model_name"] != f"openai/{MODEL}"
-        or agent["extra_allowed_hosts"] != ["api.openai.com"] or not agent["kwargs"]["disable_web_search"]
-        or agent["kwargs"]["version"] != VERSION or agent["kwargs"].get("skip_install", False) is not legacy
+        or agent["extra_allowed_hosts"] != allowed_hosts("api.openai.com") or not agent["kwargs"]["disable_web_search"]
+        or agent["kwargs"]["version"] != VERSION or agent["kwargs"].get("skip_install", False) is not False
         or lock["trials"] != [locked] or lock["retry"]["max_retries"] or lock["n_concurrent_trials"] != 1
         or locked["task"]["path"] != config["task"]["path"]
-        or locked["task"]["name"] != TASK.name or not re.fullmatch("sha256:[a-f0-9]{64}", locked["task"]["digest"])
+        or locked["task"]["name"] != result["task_name"]
+        or not re.fullmatch("sha256:[a-f0-9]{64}", locked["task"]["digest"])
         or any(locked["agent"].get(k) != agent.get(k)
                for k in ("name", "import_path", "model_name", "extra_allowed_hosts", "kwargs"))
         or info["name"] != "codex" or info["version"] != VERSION
@@ -127,18 +123,14 @@ def check_job(job):
         or result["reward_valid"] is not True
     ):
         raise ValueError("unexpected Codex trial or invalid reward")
-    if not legacy:
-        receipt = read_json(trial / "preflight.json")
-        if (
-            receipt["name"] != f"{trial.name}__env" or receipt["cli"] != f"codex-cli {VERSION}"
-            or not receipt["container"] or receipt["container"] != receipt["answer_container"]
-            or receipt["inference"] != "loopback fixture" or not receipt["tool"].startswith("PASS:")
-        ):
-            raise ValueError("invalid same-container preflight evidence")
-    requests = archive_log(trial)
-    instance = check_requests(requests, snapshot.archive() if snapshot else None)
-    check_collection(trial, result, requests)
-    session = check_session(trial / "agent", result["agent_execution"])
+    receipt = read_json(trial / "preflight.json")
+    if (
+        receipt["name"] != f"{trial.name}__env" or receipt["cli"] != f"codex-cli {VERSION}"
+        or not receipt["container"] or receipt["container"] != receipt["answer_container"]
+        or receipt["inference"] != "loopback fixture" or not receipt["tool"].startswith("PASS:")
+    ):
+        raise ValueError("invalid same-container preflight evidence")
+    session = check_session(trial / "agent", result["agent_execution"], grading.task)
     stats = summary["stats"]
     for field, key in (("n_input_tokens", "input_tokens"), ("n_cache_tokens", "cached_tokens"),
                        ("n_output_tokens", "output_tokens"), ("cost_usd", "estimated_usd")):
@@ -147,20 +139,18 @@ def check_job(job):
             if a != b and (a is None or b is None or not math.isclose(a, b)):
                 raise ValueError("inconsistent usage or cost")
     missing = not (trial / "artifacts/app/answer.json").exists()
-    grade, diagnosis = check_artifacts(trial, missing_answer=missing, snapshot=snapshot)
+    grade, diagnosis = check_artifacts(trial, missing_answer=missing, grading=grading)
     group = stats["evals"][f"codex__{MODEL}__adhoc"]
     if (read_grade(trial / "verifier") != (grade, diagnosis)
             or result["verifier_result"]["rewards"] != grade
             or group["reward_stats"]["correct"] != {str(grade["correct"]): [trial.name]}):
         raise ValueError("local replay disagrees with the trial or job")
-    # No Oracle receipts here. A site request alone cannot prove tool delivery.
     return {
         "job_id": summary["id"], "trial_id": result["id"], "task_digest": locked["task"]["digest"],
-        "model": MODEL, "codex": VERSION, "archive": instance, "client_requests": len(requests) - 1,
+        "model": MODEL, "codex": VERSION, "reference_sha256": grading.pin["sha256"],
         "trial_seconds": round((timestamp(result["finished_at"]) - timestamp(result["started_at"])).total_seconds(), 3),
         **session, **grade, "diagnosis": (diagnosis or {}).get("reason"),
         "infrastructure_error": "code_mode_host" if session["tool_host_failures"] else None,
-        "path": "unknown" if len(requests) == 1 or session["tool_host_failures"] else "needs_review",
     }
 
 

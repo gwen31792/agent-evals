@@ -112,8 +112,6 @@ def main(executable, model, endpoint, call_id, respond, configure):
         except socket.gaierror:
             continue
         raise SystemExit(f"unexpected DNS access to {host}")
-    with socket.create_connection(("127.0.0.1", 8080), timeout=5):
-        pass
     with TemporaryDirectory(dir=Path.home()) as temp, ThreadingHTTPServer(("127.0.0.1", 0), Stub) as server:
         home = Path(temp)
         (home / "tmp").mkdir()

@@ -5,24 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from analysis.run_t03 import FIXTURES, SCORER
-
-EXPECTED = SCORER.with_name("expected.json")
-ANSWERS = FIXTURES / "answers"
-
-
-def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def from_snapshot(name):
-    """Independently check frozen answers against the unsorted, unfiltered rows."""
-    data = read_json(FIXTURES / name)
-    matches = [row for row in data["items"] if "l:chinese" in row["tags"]]
-    return [
-        {"rank": row["rank"], "gallery_id": row["gallery_id"]}
-        for row in sorted(matches, key=lambda row: row["rank"])[:10]
-    ]
+from analysis.check_t03_job import SCORER
 
 
 class AnswerTests(unittest.TestCase):
@@ -30,13 +13,14 @@ class AnswerTests(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.answer = Path(temp.name) / "answer.json"
-        self.reference = Path(temp.name) / "expected.json"
-        self.valid = read_json(ANSWERS / "correct.json")
+        self.reference = Path(temp.name) / "alternate.json"
+        self.valid = [{"rank": 2, "gallery_id": 1002}, {"rank": 17, "gallery_id": 569}]
+        self.expected = Path(temp.name) / "expected.json"
+        self.expected.write_text(json.dumps(self.valid))
 
     def score(self, path=None, reference=None):
         command = [sys.executable, SCORER, path or self.answer]
-        if reference is not None:
-            command.extend(["--expected", reference])
+        command.extend(["--expected", reference or self.expected])
         result = subprocess.run(command, capture_output=True, check=True)
         return json.loads(result.stdout)
 
@@ -44,26 +28,9 @@ class AnswerTests(unittest.TestCase):
         self.answer.write_text(json.dumps(rows), encoding="utf-8")
         return self.score(reference=reference)
 
-    def test_frozen_reference_matches_raw_snapshot(self):
-        data = read_json(FIXTURES / "toplist.json")
-        self.assertEqual((data["list_date"], data["period_type"]), ("2026-12-01", "day"))
-        self.assertEqual([r["rank"] for r in data["items"]], list(range(22, 0, -1)))
-        self.assertEqual(from_snapshot("toplist.json"), read_json(EXPECTED))
-        self.assertEqual(self.score(ANSWERS / "correct.json"), {"correct": 1})
-
-    def test_rank_filter_is_not_result_limit(self):
-        wrong = ANSWERS / "rank-limit.json"
-        self.assertEqual(read_json(wrong), [r for r in self.valid if r["rank"] <= 10])
-        self.assertEqual(self.score(wrong), {"correct": 0, "reason": "wrong_count"})
-        self.assertEqual(self.submit([])["reason"], "wrong_count")
-
-    def test_missing_rank_is_not_filled_or_renumbered(self):
-        actual = from_snapshot("toplist-gapped.json")
-        ranks = [2, 4, 8, 10, 12, 14, 16, 18, 20, 22]
-        truth = [{"rank": rank, "gallery_id": 1000 + rank} for rank in ranks]
-        self.reference.write_text(json.dumps(truth), encoding="utf-8")
-        self.assertEqual(self.submit(actual, self.reference), {"correct": 1})
-        self.assertEqual(self.submit(self.valid, self.reference)["index"], 2)
+    def test_exact_rows_including_gaps_and_original_ranks(self):
+        self.assertEqual(self.submit(self.valid), {"correct": 1})
+        self.assertEqual(self.submit(self.valid[:1]), {"correct": 0, "reason": "wrong_count"})
 
     def test_empty_result_requires_a_real_empty_array(self):
         self.reference.write_text("[]", encoding="utf-8")

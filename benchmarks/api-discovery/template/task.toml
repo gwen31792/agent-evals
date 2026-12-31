@@ -2,12 +2,12 @@ schema_version = "1.4"
 artifacts = ["/app/answer.json", "/app/answer.sha256"]
 
 [environment]
-network_mode = "no-network"
+network_mode = "public"
 workdir = "/app"
 cpus = 1
 memory_mb = 512
 
-# Runs before agent setup, including before Oracle uploads /solution.
+# Runs before installing the CLI. Never expose the host reference to the agent.
 [environment.healthcheck]
 command = '''
 test -d /app && test -z "$(ls -A /app)" &&
@@ -18,14 +18,20 @@ retries = 1
 
 [agent]
 user = "agent"
-timeout_sec = 60
-
-[solution.env]
-T03_SNAPSHOT = "/solution/toplist.json"
+timeout_sec = 300
+network_mode = "allowlist"
+allowed_hosts = ["ehentai-toplist-archive.com"]
 
 [verifier]
+network_mode = "no-network"
 environment_mode = "separate"
 timeout_sec = 60
+
+[verifier.environment]
+network_mode = "no-network"
+workdir = "/app"
+cpus = 1
+memory_mb = 512
 
 [verifier.env]
 T03_RECEIPT = "/app/answer.sha256"

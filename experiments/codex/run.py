@@ -10,8 +10,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from experiments import native
 from experiments.native import harbor_env, local_key as read_local_key
-from .prepare import ADAPTER, DESTINATION, HERE, MODEL, ROOT, VERSION, prepare
+from .prepare import ADAPTER, DESTINATION, HERE, HOST, MODEL, ROOT, VERSION
 
 
 def check_scope(job):
@@ -20,11 +21,11 @@ def check_scope(job):
         job["tasks"] != [{"path": DESTINATION.relative_to(ROOT).as_posix()}]
         or job["n_samples"] != 1 or job["n_concurrent_trials"] != 1
         or job["retry"] != {"max_retries": 0}
-        or job["environment"] != {"type": "docker", "delete": True}
+        or job.get("artifacts") or job.get("datasets") or job["environment"] != {"type": "docker", "delete": True}
         or len(agents) != 1 or agents[0].get("name") is not None
         or agents[0].get("import_path") != ADAPTER
         or agents[0]["model_name"] != f"openai/{MODEL}"
-        or agents[0]["extra_allowed_hosts"] != ["api.openai.com"]
+        or agents[0]["extra_allowed_hosts"] != native.allowed_hosts(HOST)
         or agents[0]["kwargs"]["version"] != VERSION
         or agents[0]["kwargs"].get("skip_install", False) is not False
         or agents[0]["kwargs"]["disable_web_search"] is not True
@@ -52,30 +53,27 @@ def smoke():
     )
 
 
-def run(live=False, smoke_only=False, *, on_job=None, snapshot=None):
+def run(live=False, smoke_only=False, *, on_job=None, task="t03", grading=None):
     import yaml
 
     config = HERE / "job.yaml"
+    if live and smoke_only:
+        raise ValueError("select either --run or --smoke")
     checked = yaml.safe_load(config.read_text(encoding="utf-8"))
     check_scope(checked)
     if smoke_only:
         smoke()
         return 0
-    if snapshot is not None:
-        from experiments.snapshots import prepare_config
-        config = prepare_config(checked, snapshot, ROOT)
-    else:
-        prepare()
-    name = f"t03-codex-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
+    if not live:
+        return native.validate_plan(checked, HOST, task)
+    path, grading = native.live_task(task, HOST, grading)
+    name = f"{task}-codex-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     job = ROOT / "jobs" / name
     if job.exists() or job.is_symlink():
         raise FileExistsError(job)
     command = [Path(sys.executable).with_name("harbor"), "run", "--config",
-               config.relative_to(ROOT), "--job-name", name]
-    if not live:
-        command.append("--dry-run")
-    else:
-        print(f"Job: jobs/{name}", flush=True)
+               config.relative_to(ROOT), "--path", path, "--job-name", name]
+    print(f"Job: jobs/{name}", flush=True)
 
     # Pass a file path, not the key, through Harbor and Docker command lines.
     # Do not reuse the macOS Codex login, endpoint overrides or a personal config.
@@ -88,16 +86,13 @@ def run(live=False, smoke_only=False, *, on_job=None, snapshot=None):
             os.fchmod(out.fileno(), 0o600)
             out.write("{}")
         env["CODEX_AUTH_JSON_PATH"] = str(auth)
-        if live:
-            env["T03_LIVE"] = "1"
-            if on_job:
-                on_job(job)
+        env["T03_LIVE"] = "1"
+        if on_job:
+            on_job(job)
         result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True)
+        if job.is_dir():
+            grading.save(job)
         key = json.loads(auth.read_bytes()).get("OPENAI_API_KEY")
-    if not live:
-        sys.stdout.buffer.write(result.stdout + result.stderr)
-        return result.returncode
-
     # Keep raw CLI output and trial contents out of the public report.
     if not key:
         raise RuntimeError("Harbor stopped before API key injection; inspect the private setup logs")
