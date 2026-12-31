@@ -102,6 +102,7 @@ def process_summary(rows):
     return {**counts, "component_counts": successes,
             "targeted": sum(p.get("targeted_step") is not None for p in known),
             "post_verified": sum(bool(p.get("post_check")) for p in known),
+            "inferred": sum(bool(p.get("inferred_rows") or p.get("source_inferred")) for p in known),
             "sources": dict(Counter(p.get("final_source", "unknown") for p in known)),
             "score_bounds": [sum(successes.values()) / (3 * len(rows)),
                              (sum(successes.values()) + 3 * counts["unknown"]) / (3 * len(rows))] if rows else None,

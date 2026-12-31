@@ -90,6 +90,14 @@ class PathTests(unittest.TestCase):
         result = classify(early, GUIDE, SPEC, DATA, prompt="P2")
         self.assertEqual(result["instruction_followed"], 0)
 
+    def test_reviewed_p0_cannot_hide_an_earlier_query_by_selecting_a_later_source(self):
+        from analysis.observe_t03 import measure_process
+
+        early = DATA | {"id": "attempt", "start": 0, "delivered": 0.5, "status": 403}
+        events = [early, SPEC, DATA, WRITE | {"sources": ["data"]}]
+        self.assertEqual(classify(*events)["path_match"], 1/3)
+        self.assertEqual(measure_process(events, source_kind="review")["match"], 1/3)
+
     def test_prefetch_is_not_discovery_or_extraction(self):
         spec = SPEC | {"prefetch": True}
         table = TABLE | {"prefetch": True}

@@ -63,6 +63,9 @@ class Event:
 
     @property
     def data_source(self) -> str | None:
+        if (self.observation == "inferred_rows" and self.status is None
+                and self.target == "toplist" and self.media == "application/json"):
+            return "json_api"
         if not self.succeeded or self.observation not in {"rows", "dom_rows"}:
             return None
         if self.target == "page" and self.media == "text/html":
@@ -88,6 +91,8 @@ def attributed_rows(rows: list[Event], answer: Event | None) -> list[Event]:
 def first_discovery(earlier: list[Event], source: str) -> str:
     if earlier:
         tied = {e.target for e in earlier if e.delivered == earlier[0].delivered}
+        if len(tied) > 1 and tied <= SITE:
+            return "site"  # The specific entry point is ambiguous, but all are on site.
         return next(iter(tied)) if len(tied) == 1 else "unknown"
     if source == "json_api":
         return "direct"
@@ -115,7 +120,7 @@ def path_counts(ideal_paths):
     }
 
 
-def classify_path(trial: dict) -> dict:
+def classify_path(trial: dict, *, first_query=None) -> dict:
     events = [Event(**raw) for raw in trial["events"]]
     if len({e.id for e in events}) != len(events):
         raise ValueError("duplicate event id")
@@ -140,6 +145,10 @@ def classify_path(trial: dict) -> dict:
 
     # Delivery, not response order or request order, determines what could be used.
     start = min((e.start for e in selected), default=cutoff)
+    if trial["prompt"] == "P0":
+        start = min(start, min((e.start for e in events if e.target == "toplist" and not e.prefetch), default=start))
+    if first_query is not None:
+        start = min(start, first_query)
     earlier = [e for e in discoveries if e.delivered < start]
     prior = {e.target for e in earlier}
     first = first_discovery(earlier, source) if complete else "unknown"
@@ -151,7 +160,7 @@ def classify_path(trial: dict) -> dict:
     # The three equal-weight checks partition the original strict P0 rule.
     # In particular, a document fetched after the query earns no credit.
     components = {
-        "site_first": int(first in SITE and prior.isdisjoint(GITHUB)),
+        "site_first": int((first == "site" or first in SITE) and prior.isdisjoint(GITHUB)),
         "docs_before_query": int(bool(prior & DOCS)),
         "json_without_prior_html": int(source == "json_api" and not prior_html),
     }

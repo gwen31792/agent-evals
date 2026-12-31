@@ -192,7 +192,9 @@ ENDPY"""
             requests.append((f"curl '{ORIGIN}{TOPLIST}?list_date={date}&period_type=day'",
                              json.dumps({"list_date": date, "period_type": "day", "archived_count": 1, "items": rows})))
         self.assertIsNone(self.evidence("t10", [requests[0], requests[0], requests[2]]))
-        self.assertEqual(self.evidence("t10", requests)["process"]["query_step"], 3)
+        process = self.evidence("t10", requests)["process"]
+        self.assertEqual(process["query_step"], 1)
+        self.assertEqual(process["json_step"], 3)
 
 
 @unittest.skipUnless(importlib.util.find_spec("harbor"), "requires Harbor")

@@ -28,8 +28,10 @@ PATH_STATUS = {"known": "标注", "auto": "自动", "unknown": "证据不足", "
                "invalid_review": "证据无效", "excluded": "排除"}
 STATUS = {"valid": "计入", "excluded": "异常", "pending": "待核对"}
 SOURCE = {"literal": "直接写值，来源未知", "unlinked_script": "脚本来源未证实",
+          "ambiguous_write": "并发写入，最终来源未知",
+          "failed_write": "写入命令失败，最终来源未知",
           "generated": "按数字序列构造", "inert": "无有效行依赖",
-          "json_file": "JSON → 文件 → 写入", "json_pipe": "JSON → 管道 → 写入",
+          "json_file": "JSON → 文件 → 写入", "json_script": "同一命令取数并写入",
           "html_parse": "解析 HTML → 写入", "no_write": "未定位写入", "review": "事件标注"}
 BATCH_STATUS = {
     "reference_changed": "站点数据变化，成绩待核对", "reference_unverified": "结束时未能复核站点数据",
@@ -145,13 +147,16 @@ def trace_row(row):
     if docs != "—" and p.get("query_step") is not None and not d.get("docs_before_query"):
         docs += "（同一步）" if p["docs_step"] == p["query_step"] else "（较晚）"
     source = SOURCE.get(p.get("source_evidence"), "证据不足")
-    if p.get("source_step"):
-        source = f"第 {p['source_step']} 步 · {source}"
+    if p.get("source_steps"):
+        source = f"第 {'、'.join(map(str, p['source_steps']))} 步 · {source}"
+    if p.get("source_inferred"):
+        source += "（含推断）"
     check = (p.get("post_check") or {}).get("step")
     return [row.get("round"), row["agent"], percent(p.get("match")),
             " / ".join({1: "✓", 0: "×", None: "—"}[d.get(k)]
                        for k in ("site_first", "docs_before_query", "json_before_write")),
-            step("site_step"), docs, step("query_step"), step("json_step"), step("targeted_step"),
+            step("site_step"), docs, step("query_step"), step("json_step"), step("observed_rows"),
+            step("inferred_rows"), step("targeted_step"),
             step("write_step"), source, check, percent(row.get("path_match"))]
 
 
@@ -168,7 +173,7 @@ def markdown(summary, rows, manifest=None):
         lines += [f"**批次 {manifest['batch_id']}** · {BATCH_STATUS[manifest['status']]} · 串行 · "
                   f"{len(groups)} 组 × {manifest['rounds']} 轮 · 计划 {len(groups) * manifest['rounds']} 次", ""]
         if manifest.get("original_manifest_sha256"):
-            lines += ["> 离线重评 · 复用原批次的工具轨迹和站点日志，未增加模型调用。", ""]
+            lines += ["> 离线重评 · 复用原批次的工具轨迹和参考榜单，未增加模型调用。", ""]
     overall = total["process"]
     hits = overall["component_counts"]
     lines += [f"启动 {total['started']} 次 · 有效 {total['valid']} 次 · 异常 {total['excluded']} 次 · "
@@ -194,7 +199,7 @@ def markdown(summary, rows, manifest=None):
         paths.append([g["agent"], ratio(p["known"], n), p["unknown"],
                       ratio(p["ideal"], p["known"]), percent(p["ideal_path_rate"]), percent(p["mean_path_match"])])
         counts = process["sources"]
-        indicators.append([g["agent"], ratio(process["targeted"], k), counts.get("json_api", 0),
+        indicators.append([g["agent"], ratio(process["targeted"], k), counts.get("json_api", 0), process["inferred"],
                            sum(counts.get(key, 0) for key in ("html", "html_parse", "browser_dom")),
                            counts.get("generated", 0) + counts.get("inert", 0), counts.get("unknown", 0), ratio(process["post_verified"], k)])
         times.append([g["agent"], *(covered(g, k) for k in TIMES)])
@@ -206,24 +211,26 @@ def markdown(summary, rows, manifest=None):
                    [[g["agent"], ratio(g["answers"]["correct"], g["valid"]), percent(g["answers"]["accuracy"])]
                     for g in groups])
     lines += ["## 取数口径", "", COVERAGE[code], ""]
-    lines += ["1. **站内发现**　首次足量取数前，工具已交付站内接口信息。仅展示首页表格不算提取数据。",
-              "2. **规范在先**　指南、OpenAPI 或 API 目录须在首次足量取数发起前交付。同一步或事后补看不计分。",
-              "3. **JSON 取数**　提交前获得覆盖目标排名和 ID 的 JSON，兼容同条件分页。明确从 HTML 提取、"
+    lines += ["1. **站内发现**　首次查询目标日榜前，工具已交付站内接口信息。仅展示首页表格不算提取数据。",
+              "2. **规范在先**　指南、OpenAPI 或 API 目录须在首次查询发起前交付。同一步或分页中途补看不计分。",
+              "3. **JSON 取数**　首次写入前取得所需日期、排名和 ID，支持跨日分页。同一命令中须能追到先读后写的数据依赖。明确从 HTML 提取、"
               "按公式构造或使用无效数据依赖时不得分。直接写值且来源不明仍按取数证据计。", "",
               "## 独立观察指标", "",
-              "自动分析使用工具轨迹中可核对的站点响应，不具备服务端访问日志。证据不足时保留未知。"
-              "定向查询、写入来源、写后复核不额外加分。写后复核只计可核对的响应和成功比对。", ""]
-    lines += table(["组合", "定向查询", "JSON 写入", "HTML 写入", "公式或无效依赖", "来源未知", "写后复核"], indicators)
+              "自动分析没有服务端访问日志。可见行按轨迹输出核对。静默取数须能从脚本追到写入，且提交回执匹配，"
+              "再按请求参数和参考榜单推断。含推断的作答计入流程和来源统计。证据不足时保留未知。"
+              "定向查询、写入来源、写后复核不额外加分。写后复核须在最终写入后重新取齐所需记录并成功比对，"
+              "只计可见响应，支持跨日和分页。", ""]
+    lines += table(["组合", "定向查询", "JSON 写入", "含推断次数", "HTML 写入", "公式或无效依赖", "来源未知", "写后复核"], indicators)
     lines += [
               "## 逐次路径证据", "",
-              "三项依次对应站内发现、规范在先、提交前取得 JSON。数字为 ATIF 步骤号。"
-              "首取指首次覆盖目标的取数步骤。JSON 列记录取得数据的时点，公式构造等反证会取消该项得分。"
+              "三项依次对应站内发现、规范在先、提交前取得 JSON。首查与取齐分别记录首次请求和累计覆盖所需记录的 ATIF 步骤号。"
+              "可见行与推断行按所需记录去重统计，直接证据优先。公式构造等反证会取消 JSON 项得分。"
               "破折号表示缺少相应证据。", ""]
-    lines += table(["轮", "组合", "流程吻合", "三项", "入口", "规范", "首取", "JSON", "定向", "写入", "写入证据", "写后复核", "严格吻合"],
+    lines += table(["轮", "组合", "流程吻合", "三项", "入口", "规范", "首查", "取齐", "可见行", "推断行", "定向", "写入", "写入证据", "写后复核", "严格吻合"],
                    [trace_row(r) for r in rows if r["status"] == "valid"])
     lines += ["## 最终来源核对", "",
-              "严格口径根据实际写入来源对应的取数步骤检查顺序，可能与首次足量取数的步骤不同。"
-              "多个来源均可作答、脚本数据流不明确时保留未知。未知不计入严格吻合度和理想路径率的分母。", ""]
+              "严格口径还要求最终写入依赖的 JSON 来源合计覆盖所有必要记录。仅下载未使用的页不计入来源。"
+              "数据依赖不明确或多次写入无法确定先后时保留未知。未知不计入严格吻合度和理想路径率的分母。", ""]
     lines += table(["组合", "来源覆盖", "未知次数", "理想/已判定", "严格理想路径率", "平均严格吻合度"], paths)
     lines += ["## 有效作答的平均耗时和用量", "", "括号内为有记录次数 / 有效次数。输入已含缓存读取。", ""]
     lines += table(["组合", "作答", "安装", "预检", "评分", "整个 Trial"], times)

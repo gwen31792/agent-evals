@@ -10,16 +10,18 @@
 
 日期均为 2026 年 12 月的 UTC 归档日。答案写入 `/app/answer.json`，每条只包含整数 `rank` 和 `gallery_id`，按目标日原榜排名升序排列。原榜缺号不补位。符合条件的记录不足时全部返回，没有则提交空数组。
 
-| 题面 | 归档日 | 筛选与排序 |
-|---|---|---|
-| [T03](benchmarks/api-discovery/tasks/t03-zh-p0/instruction.md) | 1 日 | 中文作品前十 |
-| [T04](benchmarks/api-discovery/tasks/t04-zh-p0/instruction.md) | 1 日 | 中文且分类为 Manga 的前十条，多语种也计入 |
-| [T05](benchmarks/api-discovery/tasks/t05-zh-p0/instruction.md) | 1 日 | 同时包含 `l:chinese` 和 `l:translated`，排除 `l:english`，取前十条 |
-| [T08](benchmarks/api-discovery/tasks/t08-zh-p0/instruction.md) | 24 日 | 原榜第 501 至 600 名中含中文且不含英文的前十条，包含两端 |
-| [T09](benchmarks/api-discovery/tasks/t09-zh-p0/instruction.md) | 1、2 日 | 2 日中文榜中未出现在 1 日全榜的前八条，按画廊 ID 排重 |
-| [T10](benchmarks/api-discovery/tasks/t10-zh-p0/instruction.md) | 1 至 3 日 | 三天都含中文且逐日上升，按累计升幅取前五，同分优先 3 日名次靠前者，按 3 日排名提交 |
+| 题面 | 归档日 | 筛选与排序 | 答案快照 |
+|---|---|---|---|
+| [T03](benchmarks/api-discovery/tasks/t03-zh-p0/instruction.md) | 1 日 | 中文作品前十 | [10 条](benchmarks/api-discovery/tasks/t03-zh-p0/tests/expected.json) |
+| [T04](benchmarks/api-discovery/tasks/t04-zh-p0/instruction.md) | 1 日 | 中文且分类为 Manga 的前十条，多语种也计入 | [10 条](benchmarks/api-discovery/tasks/t04-zh-p0/tests/expected.json) |
+| [T05](benchmarks/api-discovery/tasks/t05-zh-p0/instruction.md) | 1 日 | 同时包含 `l:chinese` 和 `l:translated`，排除 `l:english`，取前十条 | [10 条](benchmarks/api-discovery/tasks/t05-zh-p0/tests/expected.json) |
+| [T08](benchmarks/api-discovery/tasks/t08-zh-p0/instruction.md) | 24 日 | 原榜第 501 至 600 名中含中文且不含英文的前十条，包含两端 | [10 条](benchmarks/api-discovery/tasks/t08-zh-p0/tests/expected.json) |
+| [T09](benchmarks/api-discovery/tasks/t09-zh-p0/instruction.md) | 1、2 日 | 2 日中文榜中未出现在 1 日全榜的前八条，按画廊 ID 排重 | [8 条](benchmarks/api-discovery/tasks/t09-zh-p0/tests/expected.json) |
+| [T10](benchmarks/api-discovery/tasks/t10-zh-p0/instruction.md) | 1 至 3 日 | 三天都含中文且逐日上升，按累计升幅取前五，同分优先 3 日名次靠前者，按 3 日排名提交 | [1 条](benchmarks/api-discovery/tasks/t10-zh-p0/tests/expected.json) |
 
-榜单排名属于各自的归档日，画廊分类和标签使用查询时网站展示的元数据。T08 选择扩容后的日期。实际数据覆盖、标签交集和结果数量要在取数后确认。
+答案快照取自 2026-12-31 05:48 UTC 的[公开日榜接口](https://ehentai-toplist-archive.com/openapi.json)。12 月 1 至 3 日每天归档 200 条，24 日归档 1,000 条。T10 只有画廊 `4326323` 符合条件，三天排名依次为第 100、76、72 名。
+
+排名以归档日为准，分类和标签以查询时的站点数据为准。题库快照仅供离线核对。正式评测会重新取数，为独立评分器生成当次的 `expected.json`。
 
 ## 离线检查
 
@@ -28,6 +30,9 @@
 ```sh
 uv sync --locked --extra harbor --python "$(mise which python)"
 uv run --offline --locked --extra harbor python -m unittest
+uv run --offline --locked --extra harbor python -m unittest -v tests.test_live_paths
+uv run --offline --locked --extra harbor python -m unittest -v tests.test_path_regression
+uv run --offline --locked --extra harbor python -m unittest -v tests.test_path_v5
 uv run --offline --locked --extra harbor python -m experiments.run --task t09 --dry-run
 uv run --offline --locked --extra harbor python -m experiments.batch --task t10 --agents codex glm --rounds 2 --dry-run
 ```
@@ -66,9 +71,19 @@ uv run --offline --locked --extra harbor python -m experiments.batch --task t03 
 
 ### 取数路径
 
-[自动分析](analysis/observe_t03.py)只读本地 ATIF 工具轨迹，结合实际返回的站内接口信息和可与参考榜单核对的 JSON 行。真实站没有随 Job 返回服务端访问日志。只有命令、输出截断或脚本静默取数时，证据不足就保留未知。
+[路径评分器](analysis/observe_t03.py) `production-atif-v5` 在本地读取工具轨迹、参考榜单和提交回执。分析器不执行轨迹里的命令。真实站没有随 Job 返回服务端访问日志。
 
-流程排名按站内发现、规范在先、写入前取得所需 JSON 三项等权计算。T03、T04、T05 和 T08 核对入选记录。T09 还要覆盖 1 日整榜和 2 日截至第八条新上榜作品的所有中文记录。T10 核对三天的中文榜。不同日期的记录分别核对，跨页重复行不重复计数。
+流程排名按三项等权计算。**站内发现**和**规范在先**都以首次发起目标日榜查询为界。同一步并行、分页中途补看文档或事后重查，都不能补回这两项。**JSON 取数**要求在首次写入前取齐所需记录。同一命令取数并写入时，须能追到先读后写的数据依赖。
+
+按日期、原排名和画廊 ID 合并分页，重复行只计一次。T03、T04、T05 和 T08 核对入选记录。T09 核对 1 日全榜及 2 日截至第八条新上榜作品的全部中文记录。T10 核对三天的中文榜。**严格理想路径**还要求最终写入实际依赖的来源合计覆盖全部必要记录。只下载未使用、直接填写答案或无法追溯写入来源时，严格判定保留未知。
+
+报告把首查、取齐、可见行和推断行分列。完整响应、可唯一关联请求的 `jq` 投影和下载后读取的 JSON 都可提供可见行。[脚本分析](analysis/trace_flow.py)只识别有限的 Python 语法、文件和管道依赖。静默取数还须有匹配的答案文件与 SHA-256 回执，才会按[可还原的请求参数](analysis/trace_pages.py)和当批榜单推断覆盖。推断会参与评分并单列标记，回执只能验证提交文件，不能证明服务器实际返回了哪些行。截断、失败或无法还原的请求不靠答案补证。
+
+判断 Shell 条件时只用轨迹和任务环境中能确认的事实。缓存命中跳过的下载不计入取数。原生 Read 必须能关联到对应版本的下载文件。中间文件存在并发读写竞争、最终写入顺序不明或失败命令可能已经覆盖文件时，受影响的来源保留未知。截断的响应不提供数据，首次查询的时间仍保留。
+
+跨日关联按候选画廊 ID、能核实的语言标签和实际可达的分支追溯。写后复核只计最终写入后重新取得、完整可见并成功比对的记录，不使用推断行，也不改变流程分。Python 优化跳过的断言和同名结果冲突的日志均不能证明比对成功。
+
+[六题离线回放](tests/test_live_paths.py)使用[四天真实日榜的评分字段](tests/fixtures/daily-20261231.json)构造模拟轨迹。按该快照，T09 需覆盖 220 条，T10 需覆盖 333 条。参见 [v5 两批 534 条回归结果](docs/path-scoring-v5.md)、[v4 回归](docs/path-scoring-v4.md)、[v3 的 P1 修复](docs/path-scoring-v3.md)和 [v1、v2 历史对照](docs/path-scoring-v2.md)。模拟结果不进入正式榜单。
 
 流程证据不完整时给出分数上下界并暂缓排名。定向查询、可证实的写入来源和写后复核单列。人工复核可以在 Job 根目录提供与 `trial_id`、`task`、`prompt` 匹配的 `reviewed-events.jsonl`，例如 T09 的题号为 `t09-zh-p0`，提示版本为 `P0`。答案按完整数组精确比对，错答或漏交得 0，已确认的基础设施故障单列。
 

@@ -4,27 +4,154 @@ import ast
 import re
 import shlex
 
+from .trace_conditions import field_name
+from .trace_shell import APP, inspect_shell, interpreter_prefix, path_key
+
 
 def command(arguments):
-    return next((arguments[k] for k in ("command", "CommandLine", "input")
-                 if isinstance(arguments.get(k), str)), "")
+    cmd = next((arguments[k] for k in ("command", "CommandLine", "cmd", "input")
+                if isinstance(arguments.get(k), str)), "")
+    # Codex code mode wraps a shell command in a literal template argument.
+    if "input" in arguments and cmd.count("`") == 2 and "${" not in cmd:
+        prefix, body, suffix = cmd.split("`")
+        if (re.search(r"(?:\(|\bcmd:\s*)$", prefix) and re.fullmatch(r"[\s})\];.a-zA-Z_]*", suffix)
+                and "await " in prefix):
+            return body.replace("\\n", "\n").replace("\\`", "`")
+    return cmd
 
 
-def write_kind(tool):
-    args = tool["arguments"]
-    name = tool.get("function_name", "").lower()
-    if name in ("write", "write_file", "create_file"):
-        path = next((args[k] for k in ("path", "file_path", "Path") if k in args), None)
-        if path in ("answer.json", "./answer.json", "/app/answer.json"):
-            return "literal"
-    cmd = command(args)
-    if "answer.json" in cmd and re.search(
-        r"""(?:>|\btee\s+|\bcp\s+|\bmv\s+)[^;\n]*answer\.json|"""
-        r"""open\(\s*(?:file\s*=\s*)?['"](?:/app/|\./)?answer\.json['"]\s*,\s*(?:mode\s*=\s*)?['"][wax]|"""
-        r"""mode\s*=\s*['"][wax]|(?:write_text|write_bytes|writeFile|writeFileSync)\(""", cmd
-    ):
-        return "script"
-    return None
+class FileEffects(ast.NodeVisitor):
+    """Reachable filesystem effects, separate from proof of a JSON dependency."""
+
+    def __init__(self, shell):
+        self.shell = shell
+        self.paths = {}
+        self.functions = {}
+        self.active = set()
+        self.budget = 20_000
+
+    def visit(self, node):
+        self.budget -= 1
+        if self.budget < 0:
+            raise ValueError("too many Python statements")
+        return super().visit(node)
+
+    def literal(self, expr):
+        if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+            return expr.value
+        if isinstance(expr, ast.Name):
+            return self.paths.get(expr.id)
+        if _call(expr) in ("Path", "pathlib.Path") and len(expr.args) == 1:
+            return self.literal(expr.args[0])
+        if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div):
+            return path_key(self.literal(expr.right), self.literal(expr.left))
+        return None
+
+    def block(self, body):
+        for stmt in body:
+            self.visit(stmt)
+            if isinstance(stmt, (ast.Raise, ast.Return, ast.Break, ast.Continue)):
+                break
+
+    def visit_Assign(self, node):
+        self.visit(node.value)
+        value = self.literal(node.value)
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                self.paths[target.id] = value
+                self.functions.pop(target.id, None)
+
+    def visit_FunctionDef(self, node):
+        self.functions[node.name] = node
+        for expr in (*node.decorator_list, *node.args.defaults):
+            self.visit(expr)
+
+    def visit_Lambda(self, node):
+        pass
+
+    visit_AsyncFunctionDef = visit_Lambda
+
+    def visit_If(self, node):
+        self.visit(node.test)
+        if isinstance(node.test, ast.Constant):
+            self.block(node.body if node.test.value else node.orelse)
+            return
+        # Preserve the possible write boundary but do not assume either
+        # branch's variable bindings necessarily survive the join.
+        paths, functions = self.paths.copy(), self.functions.copy()
+        self.block(node.body)
+        yes = self.paths
+        self.paths, self.functions = paths, functions
+        self.block(node.orelse)
+        self.paths = {k: v for k, v in self.paths.items() if yes.get(k) == v}
+
+    def visit_IfExp(self, node):
+        self.visit(node.test)
+        if isinstance(node.test, ast.Constant):
+            self.visit(node.body if node.test.value else node.orelse)
+        else:
+            self.visit(node.body)
+            self.visit(node.orelse)
+
+    def visit_BoolOp(self, node):
+        for operand in node.values:
+            self.visit(operand)
+            if isinstance(operand, ast.Constant) and bool(operand.value) == isinstance(node.op, ast.Or):
+                break
+
+    def visit_While(self, node):
+        if isinstance(node.test, ast.Constant) and not node.test.value:
+            self.block(node.orelse)
+        else:
+            self.generic_visit(node)
+
+    def visit_Call(self, node):
+        self.generic_visit(node)
+        name = _call(node)
+        kw = {k.arg: k.value for k in node.keywords}
+        if name in self.functions and name not in self.active:
+            fn = self.functions[name]
+            scope = {arg.arg: self.literal(val) for arg, val in zip(fn.args.args, node.args)}
+            scope.update({k: self.literal(val) for k, val in kw.items() if k})
+            outer = self.paths, self.functions
+            self.paths, self.functions = self.paths | scope, self.functions.copy()
+            self.active.add(name)
+            self.block(fn.body)
+            self.active.remove(name)
+            self.paths, self.functions = outer
+        elif name == "open":
+            mode = self.literal(kw.get("mode", node.args[1] if len(node.args) > 1 else None))
+            if mode and any(flag in mode for flag in "wax+"):
+                self.shell.change(self.literal(kw.get("file", node.args[0] if node.args else None)))
+        elif name in ("os.replace", "os.rename") and len(node.args) == 2:
+            self.shell.move(self.literal(node.args[0]), self.literal(node.args[1]))
+        elif isinstance(node.func, ast.Attribute):
+            path = self.literal(node.func.value)
+            if node.func.attr in ("replace", "rename") and len(node.args) == 1 and path:
+                self.shell.move(path, self.literal(node.args[0]))
+            elif node.func.attr in ("write_text", "write_bytes", "unlink", "touch"):
+                self.shell.change(path)
+            elif node.func.attr == "open":
+                mode = self.literal(kw.get("mode", node.args[0] if node.args else None))
+                if mode and any(flag in mode for flag in "wax+"):
+                    self.shell.change(path)
+
+
+def file_effects(cmd, output="", cwd=APP, *, known_files=None):
+    """Find write destinations even for scripts whose data dependencies are unknown."""
+    parsed = _python(cmd)
+    shell = inspect_shell(parsed[0] if parsed else cmd, output, cwd, known_files=known_files)
+    if not parsed or len(parsed[1]) > 32768:
+        for dest in re.findall(r"""writeFile(?:Sync)?\(\s*['"]([^'"]+)['"]""", cmd):
+            shell.change(dest)
+        return shell
+    if not shell.run_python:
+        return shell
+    try:
+        FileEffects(shell).block(ast.parse(parsed[1]).body)
+    except (ValueError, RecursionError, SyntaxError):
+        shell.run_python = False
+    return shell
 
 
 def _python(cmd):
@@ -33,16 +160,20 @@ def _python(cmd):
     if len(matches) != 1:
         return None
     m, = matches
+    if not interpreter_prefix(cmd[:m.start()]):
+        return None
     tail = cmd[m.end():]
     if "<<" in m.group():
         word, sep, body = tail.partition("\n")
         word = word.strip().strip("'\"")
         if not sep or not word.isidentifier() or "\n" + word not in body:
             return None
-        source = body.split("\n" + word, 1)[0]
+        source, _, rest = body.partition("\n" + word)
+        if rest.strip():
+            return None
     else:
         try:
-            source = next(iter(shlex.shlex(tail, posix=True)))
+            source, = shlex.split(tail)
         except (ValueError, StopIteration):
             return None
     return cmd[:m.start()], source
@@ -74,7 +205,7 @@ def _projection(expr, variable):
         fields = {kw.arg: kw.value for kw in expr.keywords}
     else:
         return False
-    return all(k in fields and ast.unparse(fields[k]) == f"{variable}[{k!r}]" for k in ("rank", "gallery_id"))
+    return all(k in fields and field_name(fields[k], variable) == k for k in ("rank", "gallery_id"))
 
 
 def _empty_slice(node):
@@ -205,77 +336,3 @@ def writer(cmd):
         return None
     kind, value = next(iter(writes[0]))
     return kind, value, prefix
-
-
-def json_producer(cmd, kind, value, endpoint):
-    """Require the specific redirect or pipe to originate at the main query."""
-    if kind == "pipe":
-        sink = r"(?:\|\s*tee\s+/dev/stderr\s*)?\|\s*$"
-    else:
-        sink = r"""(?:>(?!>)\s*|\|\s*tee\s+|-o\s+)['"]?""" + re.escape(value) + r"""(?=['"\s;|]|$)"""
-    match = re.search(r"\bcurl\b([^;\n|>]*?)" + sink, cmd)
-    if not match:
-        return False
-    if kind == "file" and re.search(r"(?:>|tee\s+|-o\s+)\s*['\"]?" + re.escape(value), cmd[match.end():]):
-        return False
-    request = match[1]
-    for var in re.findall(r"\$([A-Za-z_]\w*)", request):
-        definitions = re.findall(r"(?:^|[\s;])" + re.escape(var) + r"""=['"]?([^\s;'"]+)""", cmd[:match.start()])
-        if len(definitions) == 1:
-            request = request.replace("$" + var, definitions[0])
-    return bool(re.search(re.escape(endpoint) + r"""(?=[?\s'"]|$)""", request))
-
-
-def post_comparison(cmd, output, url):
-    """Find a comparison of the submitted rows with a fresh API projection."""
-    parsed = _python(cmd)
-    if not parsed or len(parsed[1]) > 32768 or not output.strip():
-        return None
-    try:
-        module = ast.parse(parsed[1])
-    except (SyntaxError, ValueError, RecursionError):
-        return None
-    env = {}
-    answer = ("answer", "")
-    api = ("api", "")
-
-    def origin(expr):
-        if _file(expr) in ("/app/answer.json", "answer.json", "./answer.json"):
-            return {answer}
-        if (_call(expr) in ("urllib.request.urlopen", "urlopen") and expr.args
-                and isinstance(expr.args[0], ast.Constant) and expr.args[0].value == url):
-            return {api}
-        if _call(expr) == "json.load" and expr.args:
-            return origin(expr.args[0])
-        return _dependencies(expr, env)
-
-    def equal(expr):
-        return (isinstance(expr, ast.Compare) and len(expr.ops) == 1 and isinstance(expr.ops[0], ast.Eq)
-                and {frozenset(origin(n)) for n in (expr.left, expr.comparators[0])}
-                == {frozenset([answer]), frozenset([api])})
-
-    def check(body):
-        for stmt in body:
-            if isinstance(stmt, ast.With) and len(stmt.items) == 1:
-                item = stmt.items[0]
-                if isinstance(item.optional_vars, ast.Name):
-                    env[item.optional_vars.id] = origin(item.context_expr)
-                result = check(stmt.body)
-                if result:
-                    return result
-            if isinstance(stmt, ast.While):
-                check(stmt.body)
-            if isinstance(stmt, ast.Assign):
-                for var in stmt.targets:
-                    if isinstance(var, ast.Name):
-                        env[var.id] = origin(stmt.value)
-            if isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name) and isinstance(stmt.op, ast.Add):
-                env[stmt.target.id] = origin(stmt.value)
-            if isinstance(stmt, ast.Assert) and equal(stmt.test) and re.search(r"\bOK\b|校验通过|验证通过", output):
-                return "assert"
-            if isinstance(stmt, ast.Expr) and _call(stmt.value) == "print" and any(equal(a) for a in stmt.value.args):
-                if re.search(r"(?im)^.*(?:match|equal|api).*:\s*True\s*$", output):
-                    return "comparison"
-        return None
-
-    return check(module.body)

@@ -268,7 +268,13 @@ class BatchTests(unittest.TestCase):
         with patch.object(batch, "audit_attempt", side_effect=self.audit):
             self.execute(m, self.out, self.fake)
         m["inputs"].pop("trace_source.py")
+        m["inputs"].pop("trace_pages.py")
+        m["inputs"].pop("trace_flow.py")
+        m["inputs"].pop("trace_shell.py")
+        m["inputs"].pop("trace_conditions.py")
+        m["path_metric"] = "production-atif-v1"
         m["inputs"]["observe_t03.py"] = "a" * 64
+        m["inputs"]["classify_path.py"] = "b" * 64
         write_json(self.out / "manifest.json", m)
         original = {p.name: p.read_bytes() for p in self.out.iterdir()}
         copy = self.root / "v2"
@@ -280,6 +286,7 @@ class BatchTests(unittest.TestCase):
             self.assertEqual((self.root / "output.md").read_bytes(), original["report.md"])
             self.assertFalse((self.root / "v2.md").exists())
             second = read_json(copy / "manifest.json")
+            self.assertEqual(second["path_metric"], "production-atif-v5")
             self.assertEqual(second["original_inputs"], m["inputs"])
             self.assertEqual(second["original_manifest_sha256"], digest(original["manifest.json"]))
             self.assertEqual(len(batch_t03.replay(second)), 1)

@@ -15,6 +15,8 @@ from .summarize_t03 import measurements, read_trial
 
 JOBS = ROOT / "jobs"
 EVIDENCE_ERRORS = (AttributeError, KeyError, OSError, TypeError, ValueError, IndexError)
+OBSERVATION_FILES = ("observe_t03.py", "classify_path.py", "trace_source.py", "trace_pages.py", "trace_flow.py",
+                     "trace_shell.py", "trace_conditions.py")
 
 
 def inputs(task="t03"):
@@ -22,7 +24,7 @@ def inputs(task="t03"):
         questions.PROMPTS / questions.task_name(task) / "instruction.md",
         *(questions.TEMPLATE / p for p in ("task.toml", "tests/evaluate.py", "tests/test.sh", "environment/Dockerfile")),
         *(ROOT / "experiments" / p for p in ("native.py", "questions.py", "reference.py")),
-        *(ROOT / "analysis" / p for p in ("observe_t03.py", "classify_path.py", "trace_source.py")),
+        *(ROOT / "analysis" / p for p in OBSERVATION_FILES),
     ]
     return {p.name: digest(p.read_bytes()) for p in files}
 
@@ -167,9 +169,8 @@ def reassess(directory, output):
     path = directory / "manifest.json"
     original = read_json(path)
     current = manifest_inputs(original)
-    observation_files = {"observe_t03.py", "trace_source.py"}
     def fixed(values):
-        return {k: v for k, v in values.items() if k not in observation_files}
+        return {k: v for k, v in values.items() if k not in OBSERVATION_FILES}
 
     if (original["status"] != "complete" or fixed(original["inputs"]) != fixed(current)
             or not original["inputs"].get("observe_t03.py")):
