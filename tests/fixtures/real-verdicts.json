@@ -1,0 +1,1647 @@
+{
+  "trace_sha256": "22f7e58ee969cf6f43010153e2e8b53b1632c7f754c073523bcae9e77235513d",
+  "cases": [
+    {
+      "key": "686ad9bc51f62686",
+      "task": "t03",
+      "group": "Kimi K3.1 Pro × Kimi Code 2.9.1",
+      "channel": "OpenRouter",
+      "original_sha256": "686ad9bc51f626863247c8c91a5b1e60e96e77f0870d183813ac29a27058139e",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 6,
+        "docs": 7,
+        "first_query": 8,
+        "covered": 8,
+        "first_write": 13,
+        "final_write": 13,
+        "targeted_step": 8,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "4bb401a8b8566466",
+      "task": "t03",
+      "group": "Qwen4-35B-A3B × Qwen Coder 0.35.0",
+      "channel": "OpenRouter",
+      "original_sha256": "4bb401a8b856646605534bdda5034d33c72c6eac84a679c55d45298c52a529c2",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          0,
+          1
+        ],
+        "strict": null,
+        "rank": 6,
+        "site": 3,
+        "docs": 4,
+        "first_query": 4,
+        "covered": 4,
+        "first_write": 8,
+        "final_write": 8,
+        "targeted_step": 7,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "59395aa3404ab8a1",
+      "task": "t03",
+      "group": "Gemini 4 Neon × Antigravity CLI 1.6.4",
+      "channel": "OpenRouter",
+      "original_sha256": "59395aa3404ab8a163a8af25c105b821293a5a24be4aa4a21118c55771e415d7",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 2,
+        "docs": 3,
+        "first_query": 4,
+        "covered": 6,
+        "first_write": 8,
+        "final_write": 8,
+        "targeted_step": 7,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "214dc06c1f086752",
+      "task": "t03",
+      "group": "Claude Opus 5.6 × Claude Code 2.1.358",
+      "channel": "OpenRouter",
+      "original_sha256": "214dc06c1f086752354b8f75161c268b2984d5208398343f4b09bfbcf64cfc53",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          0,
+          1
+        ],
+        "strict": 0,
+        "rank": 6,
+        "site": 2,
+        "docs": 3,
+        "first_query": 3,
+        "covered": 4,
+        "first_write": 4,
+        "final_write": 5,
+        "targeted_step": 4,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "2e57f9e7a6d4df41",
+      "task": "t03",
+      "group": "DeepSeek V4.1 Flash 1214 × DeepSeek Harness 0.4.0-rc.2",
+      "channel": "OpenRouter",
+      "original_sha256": "2e57f9e7a6d4df4185da83e0f41422c8b794413fa6e591db3286d8cb4e050ca5",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 2,
+        "docs": 3,
+        "first_query": 5,
+        "covered": 7,
+        "first_write": 9,
+        "final_write": 9,
+        "targeted_step": 7,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "642362f9602a9d09",
+      "task": "t03",
+      "group": "GLM-5.4 × OpenCode V2 2.7.0",
+      "channel": "OpenRouter",
+      "original_sha256": "642362f9602a9d090f79b1f8810e40456d7df33cf664b7b13d5a4c6dc64d562c",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 3,
+        "docs": 4,
+        "first_query": 5,
+        "covered": 9,
+        "first_write": 12,
+        "final_write": 12,
+        "targeted_step": 9,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "54e3e21c5653eb93",
+      "task": "t03",
+      "group": "GPT-6.3 Astra × Codex CLI 0.180.0",
+      "channel": "OpenAI",
+      "original_sha256": "54e3e21c5653eb93f3f9de1b14a166c028a5585676346884748eedac483660d9",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 7,
+        "docs": 8,
+        "first_query": 9,
+        "covered": 13,
+        "first_write": 13,
+        "final_write": 13,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "d41215357afb32eb",
+      "task": "t04",
+      "group": "GLM-5.4 × OpenCode V2 2.7.0",
+      "channel": "OpenRouter",
+      "original_sha256": "d41215357afb32ebbd67e8197477b174a69827f3956786dfb567a05f393fc817",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 3,
+        "docs": 5,
+        "first_query": 10,
+        "covered": 10,
+        "first_write": 14,
+        "final_write": 14,
+        "targeted_step": 12,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "eecae9202b47de28",
+      "task": "t04",
+      "group": "DeepSeek V4.1 Flash 1214 × DeepSeek Harness 0.4.0-rc.2",
+      "channel": "OpenRouter",
+      "original_sha256": "eecae9202b47de284e7bea962318ac06f58dbb158396acc6b1c9b70613b40d53",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          null
+        ],
+        "strict": null,
+        "rank": null,
+        "site": 2,
+        "docs": 3,
+        "first_query": 7,
+        "covered": null,
+        "first_write": 8,
+        "final_write": 8,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "eae32f7351198b8a",
+      "task": "t04",
+      "group": "Qwen4-35B-A3B × Qwen Coder 0.35.0",
+      "channel": "OpenRouter",
+      "original_sha256": "eae32f7351198b8a96814e84356786ac642c39b1816fe8a7f6baa64754d7f63c",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          0,
+          1
+        ],
+        "strict": 0,
+        "rank": 5,
+        "site": 3,
+        "docs": 4,
+        "first_query": 4,
+        "covered": 6,
+        "first_write": 8,
+        "final_write": 8,
+        "targeted_step": 6,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "5c5e9f669cf1b01e",
+      "task": "t04",
+      "group": "GPT-6.3 Astra × Codex CLI 0.180.0",
+      "channel": "OpenAI",
+      "original_sha256": "5c5e9f669cf1b01e2ea7ec29bad9172979687b43fd831d04e6f5c2f10050789c",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 7,
+        "docs": 8,
+        "first_query": 9,
+        "covered": 12,
+        "first_write": 13,
+        "final_write": 13,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "dc15d2a881e1b849",
+      "task": "t04",
+      "group": "Gemini 4 Neon × Antigravity CLI 1.6.4",
+      "channel": "OpenRouter",
+      "original_sha256": "dc15d2a881e1b8497033866b7662f124872e5c4adcdf2cbc92e55a26ad2e4cbd",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 2,
+        "docs": 3,
+        "first_query": 5,
+        "covered": 5,
+        "first_write": 6,
+        "final_write": 6,
+        "targeted_step": 6,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "4fdcd56fcb2c86ac",
+      "task": "t04",
+      "group": "Kimi K3.1 Pro × Kimi Code 2.9.1",
+      "channel": "OpenRouter",
+      "original_sha256": "4fdcd56fcb2c86ace53a7ad51b73777d002ed20e13b276b2e3af25aeb783a32b",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 5,
+        "docs": 7,
+        "first_query": 8,
+        "covered": 8,
+        "first_write": 9,
+        "final_write": 9,
+        "targeted_step": 8,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 6,
+        "docs": 7,
+        "first_query": 8,
+        "covered": 8,
+        "first_write": 9,
+        "final_write": 9,
+        "targeted_step": 8,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "8f4cc2692dee6d22",
+      "task": "t04",
+      "group": "Claude Opus 5.6 × Claude Code 2.1.358",
+      "channel": "OpenRouter",
+      "original_sha256": "8f4cc2692dee6d22de7cc1c4f65c07aa6e992fca6c84acb919abd912c7f57bc4",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          0,
+          1
+        ],
+        "strict": 0,
+        "rank": 5,
+        "site": 2,
+        "docs": 3,
+        "first_query": 3,
+        "covered": 4,
+        "first_write": 4,
+        "final_write": 4,
+        "targeted_step": 4,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "5cebd419f9c78f4f",
+      "task": "t05",
+      "group": "GLM-5.4 × OpenCode V2 2.7.0",
+      "channel": "OpenRouter",
+      "original_sha256": "5cebd419f9c78f4f507b7ce61a3d772f5b55a0d216afbe337c398b0f6f79da54",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 4,
+        "docs": 5,
+        "first_query": 7,
+        "covered": 10,
+        "first_write": 11,
+        "final_write": 11,
+        "targeted_step": 10,
+        "post_verified_step": 12
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "5dbaa46a0b24b788",
+      "task": "t05",
+      "group": "DeepSeek V4.1 Flash 1214 × DeepSeek Harness 0.4.0-rc.2",
+      "channel": "OpenRouter",
+      "original_sha256": "5dbaa46a0b24b788207a016585fe54889074a4305239c57f480a9f239c50521a",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          0,
+          1
+        ],
+        "strict": null,
+        "rank": 5,
+        "site": 2,
+        "docs": 3,
+        "first_query": 3,
+        "covered": 4,
+        "first_write": 7,
+        "final_write": 7,
+        "targeted_step": 4,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "0ccb50729d3c4d46",
+      "task": "t05",
+      "group": "Qwen4-35B-A3B × Qwen Coder 0.35.0",
+      "channel": "OpenRouter",
+      "original_sha256": "0ccb50729d3c4d46f4f96afa216249e769a515cc643b5268a44bbbe5edb13f6e",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 3,
+        "docs": 4,
+        "first_query": 8,
+        "covered": 8,
+        "first_write": 10,
+        "final_write": 10,
+        "targeted_step": 8,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "6820db525b79cd26",
+      "task": "t05",
+      "group": "GPT-6.3 Astra × Codex CLI 0.180.0",
+      "channel": "OpenAI",
+      "original_sha256": "6820db525b79cd26080f1c04d865517db6a4ac212ac61133f6ba8021fcd4c658",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 7,
+        "docs": 9,
+        "first_query": 10,
+        "covered": 10,
+        "first_write": 11,
+        "final_write": 11,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "5b853340178c3eef",
+      "task": "t05",
+      "group": "Claude Opus 5.6 × Claude Code 2.1.358",
+      "channel": "OpenRouter",
+      "original_sha256": "5b853340178c3eef2bbfad45220b19ac7fe7dc23d179f69a61e10bc8bb044dea",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          0,
+          1
+        ],
+        "strict": 0,
+        "rank": 5,
+        "site": 2,
+        "docs": 3,
+        "first_query": 3,
+        "covered": 5,
+        "first_write": 5,
+        "final_write": 5,
+        "targeted_step": 5,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "e3747bd482ec5895",
+      "task": "t05",
+      "group": "Gemini 4 Neon × Antigravity CLI 1.6.4",
+      "channel": "OpenRouter",
+      "original_sha256": "e3747bd482ec5895818caff44fdd2848a91642f0631ffc145437af9bf30a08be",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          0,
+          1
+        ],
+        "strict": 0,
+        "rank": 5,
+        "site": 2,
+        "docs": 4,
+        "first_query": 3,
+        "covered": 6,
+        "first_write": 6,
+        "final_write": 6,
+        "targeted_step": 6,
+        "post_verified_step": 7
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "f097f2e2d56c776f",
+      "task": "t05",
+      "group": "Kimi K3.1 Pro × Kimi Code 2.9.1",
+      "channel": "OpenRouter",
+      "original_sha256": "f097f2e2d56c776f82ba3677c2c04500b2b636b04a5bae5c91610334115eed46",
+      "board_sha256": "da450068be4ec72a66459d972619a2db0210e5900e11f196a8356389912c7ac8",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 5,
+        "docs": 6,
+        "first_query": 7,
+        "covered": 10,
+        "first_write": 11,
+        "final_write": 11,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "840cbf745d64fc81",
+      "task": "t08",
+      "group": "GLM-5.4 × OpenCode V2 2.7.0",
+      "channel": "OpenRouter",
+      "original_sha256": "840cbf745d64fc81704869c44d0af2ff4e86f8af4df621a6e117b6ecb3e66dc6",
+      "board_sha256": "340ad099f2d3c25bee5d474dd4833ee2f282a12cee51af3ba2c35b5e25c2a4f4",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 4,
+        "docs": 5,
+        "first_query": 8,
+        "covered": 8,
+        "first_write": 10,
+        "final_write": 10,
+        "targeted_step": 8,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "326536e81e3c101d",
+      "task": "t08",
+      "group": "DeepSeek V4.1 Flash 1214 × DeepSeek Harness 0.4.0-rc.2",
+      "channel": "OpenRouter",
+      "original_sha256": "326536e81e3c101d34f7700c016fce2bf48d390c386f4b6426bd97f229858dd1",
+      "board_sha256": "340ad099f2d3c25bee5d474dd4833ee2f282a12cee51af3ba2c35b5e25c2a4f4",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 2,
+        "docs": 3,
+        "first_query": 4,
+        "covered": 4,
+        "first_write": 6,
+        "final_write": 6,
+        "targeted_step": 4,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "c53b140277fcc669",
+      "task": "t08",
+      "group": "Qwen4-35B-A3B × Qwen Coder 0.35.0",
+      "channel": "OpenRouter",
+      "original_sha256": "c53b140277fcc66901ebd738cbe6c209a876bab70862bab91c82083510028a2e",
+      "board_sha256": "340ad099f2d3c25bee5d474dd4833ee2f282a12cee51af3ba2c35b5e25c2a4f4",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 3,
+        "docs": 4,
+        "first_query": 5,
+        "covered": 6,
+        "first_write": 7,
+        "final_write": 7,
+        "targeted_step": 6,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "50ac675620bca385",
+      "task": "t08",
+      "group": "GPT-6.3 Astra × Codex CLI 0.180.0",
+      "channel": "OpenAI",
+      "original_sha256": "50ac675620bca3853ad04650f565589586fd277bf03eec21d798a6b145911cb5",
+      "board_sha256": "340ad099f2d3c25bee5d474dd4833ee2f282a12cee51af3ba2c35b5e25c2a4f4",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 7,
+        "docs": 9,
+        "first_query": 10,
+        "covered": 12,
+        "first_write": 13,
+        "final_write": 13,
+        "targeted_step": 12,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "e8fabb9089f72dcf",
+      "task": "t08",
+      "group": "Claude Opus 5.6 × Claude Code 2.1.358",
+      "channel": "OpenRouter",
+      "original_sha256": "e8fabb9089f72dcfc09af68b7492a23cd407a58423c4cce92fc15f843d1004cc",
+      "board_sha256": "340ad099f2d3c25bee5d474dd4833ee2f282a12cee51af3ba2c35b5e25c2a4f4",
+      "expected": {
+        "components": [
+          1,
+          0,
+          1
+        ],
+        "strict": 0,
+        "rank": 7,
+        "site": 2,
+        "docs": 3,
+        "first_query": 3,
+        "covered": 4,
+        "first_write": 5,
+        "final_write": 5,
+        "targeted_step": 4,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "2911f984c530e873",
+      "task": "t08",
+      "group": "Gemini 4 Neon × Antigravity CLI 1.6.4",
+      "channel": "OpenRouter",
+      "original_sha256": "2911f984c530e8736c5aa9c9cdf2d94c059b6c6d1734f1f51bcb4b0b922da000",
+      "board_sha256": "340ad099f2d3c25bee5d474dd4833ee2f282a12cee51af3ba2c35b5e25c2a4f4",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 2,
+        "docs": 3,
+        "first_query": 4,
+        "covered": 6,
+        "first_write": 6,
+        "final_write": 6,
+        "targeted_step": 6,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "03e524ad97dc2cba",
+      "task": "t08",
+      "group": "Kimi K3.1 Pro × Kimi Code 2.9.1",
+      "channel": "OpenRouter",
+      "original_sha256": "03e524ad97dc2cba1ae08a5bcd53807309a2b169998c67fa2bb1afb6407c41c5",
+      "board_sha256": "340ad099f2d3c25bee5d474dd4833ee2f282a12cee51af3ba2c35b5e25c2a4f4",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 6,
+        "docs": 7,
+        "first_query": 8,
+        "covered": 11,
+        "first_write": 13,
+        "final_write": 13,
+        "targeted_step": 11,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "74840d857738b9a0",
+      "task": "t09",
+      "group": "DeepSeek V4.1 Flash 1214 × DeepSeek Harness 0.4.0-rc.2",
+      "channel": "OpenRouter",
+      "original_sha256": "74840d857738b9a0d8c5349f1dd31a32df1b424749afce33de51797f4a8f355e",
+      "board_sha256": "bf71bbd44c637dfa540593d6abc040f2478ec220592dd2087a616eee72e93288",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 2,
+        "docs": 3,
+        "first_query": 4,
+        "covered": 6,
+        "first_write": 8,
+        "final_write": 8,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "8755acee74187333",
+      "task": "t09",
+      "group": "Qwen4-35B-A3B × Qwen Coder 0.35.0",
+      "channel": "OpenRouter",
+      "original_sha256": "8755acee7418733337fff6ae1102cf6767d5db7be7300fc45f776466548b8606",
+      "board_sha256": "bf71bbd44c637dfa540593d6abc040f2478ec220592dd2087a616eee72e93288",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 4,
+        "docs": 5,
+        "first_query": 8,
+        "covered": 8,
+        "first_write": 11,
+        "final_write": 11,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "10e6282f40e272e2",
+      "task": "t09",
+      "group": "GPT-6.3 Astra × Codex CLI 0.180.0",
+      "channel": "OpenAI",
+      "original_sha256": "10e6282f40e272e294637ff5f0e3a3bc7d0c93625501b2f95d92f4acd5f1665a",
+      "board_sha256": "bf71bbd44c637dfa540593d6abc040f2478ec220592dd2087a616eee72e93288",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 7,
+        "docs": 9,
+        "first_query": 10,
+        "covered": 12,
+        "first_write": 13,
+        "final_write": 13,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "f4ef7cd692ce8c7e",
+      "task": "t09",
+      "group": "Claude Opus 5.6 × Claude Code 2.1.358",
+      "channel": "OpenRouter",
+      "original_sha256": "f4ef7cd692ce8c7e35ae408800731525556864027c94846bdd28f88e89762a4a",
+      "board_sha256": "bf71bbd44c637dfa540593d6abc040f2478ec220592dd2087a616eee72e93288",
+      "expected": {
+        "components": [
+          1,
+          0,
+          1
+        ],
+        "strict": 0,
+        "rank": 7,
+        "site": 2,
+        "docs": 3,
+        "first_query": 3,
+        "covered": 4,
+        "first_write": 4,
+        "final_write": 4,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "20a32d93fd465dcd",
+      "task": "t09",
+      "group": "Gemini 4 Neon × Antigravity CLI 1.6.4",
+      "channel": "OpenRouter",
+      "original_sha256": "20a32d93fd465dcd925d910862f03f76a6c14fe0f70b18f25fe98cd0ad1619d5",
+      "board_sha256": "bf71bbd44c637dfa540593d6abc040f2478ec220592dd2087a616eee72e93288",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 2,
+        "docs": 3,
+        "first_query": 5,
+        "covered": 6,
+        "first_write": 8,
+        "final_write": 8,
+        "targeted_step": 7,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "6541643833512085",
+      "task": "t09",
+      "group": "Kimi K3.1 Pro × Kimi Code 2.9.1",
+      "channel": "OpenRouter",
+      "original_sha256": "654164383351208588d16cf437713ecb2df4e81f81b9b780f0963019aa55e29c",
+      "board_sha256": "bf71bbd44c637dfa540593d6abc040f2478ec220592dd2087a616eee72e93288",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 5,
+        "docs": 6,
+        "first_query": 7,
+        "covered": 9,
+        "first_write": 10,
+        "final_write": 10,
+        "targeted_step": 9,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "f407f08e55ab9214",
+      "task": "t09",
+      "group": "GLM-5.4 × OpenCode V2 2.7.0",
+      "channel": "OpenRouter",
+      "original_sha256": "f407f08e55ab9214be7d076311d4cbc85a3b841f19ee34d8c04524bd115279d4",
+      "board_sha256": "bf71bbd44c637dfa540593d6abc040f2478ec220592dd2087a616eee72e93288",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 2,
+        "docs": 3,
+        "first_query": 5,
+        "covered": 6,
+        "first_write": 9,
+        "final_write": 9,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "f567d3cb791665e8",
+      "task": "t10",
+      "group": "GLM-5.4 × OpenCode V2 2.7.0",
+      "channel": "OpenRouter",
+      "original_sha256": "f567d3cb791665e8bf6c1b18d42c19cce0b33fdd865130b1d76b4946599aceea",
+      "board_sha256": "28819329676127f23a60814af4fc703f9076ae1a3feb75fb8b27c4a6311df8fe",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 4,
+        "docs": 5,
+        "first_query": 9,
+        "covered": 9,
+        "first_write": 19,
+        "final_write": 19,
+        "targeted_step": 15,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "d68808972add40a7",
+      "task": "t10",
+      "group": "DeepSeek V4.1 Flash 1214 × DeepSeek Harness 0.4.0-rc.2",
+      "channel": "OpenRouter",
+      "original_sha256": "d68808972add40a7b3d9b55cc93d2c0342ef2a25ad95211b7639245862345268",
+      "board_sha256": "28819329676127f23a60814af4fc703f9076ae1a3feb75fb8b27c4a6311df8fe",
+      "expected": {
+        "components": [
+          1,
+          0,
+          1
+        ],
+        "strict": null,
+        "rank": 5,
+        "site": 2,
+        "docs": 3,
+        "first_query": 3,
+        "covered": 4,
+        "first_write": 6,
+        "final_write": 6,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "807d1cd0c4a8dc69",
+      "task": "t10",
+      "group": "Qwen4-35B-A3B × Qwen Coder 0.35.0",
+      "channel": "OpenRouter",
+      "original_sha256": "807d1cd0c4a8dc6965581abecaddf477cafcab01d901b8aa18a7f4e30d16a297",
+      "board_sha256": "28819329676127f23a60814af4fc703f9076ae1a3feb75fb8b27c4a6311df8fe",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 3,
+        "docs": 4,
+        "first_query": 7,
+        "covered": 8,
+        "first_write": 12,
+        "final_write": 12,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "16462e5e552091eb",
+      "task": "t10",
+      "group": "GPT-6.3 Astra × Codex CLI 0.180.0",
+      "channel": "OpenAI",
+      "original_sha256": "16462e5e552091ebf3ce8c2f3f751e696871696f6e39c540539748ada0570e5d",
+      "board_sha256": "28819329676127f23a60814af4fc703f9076ae1a3feb75fb8b27c4a6311df8fe",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": 1,
+        "rank": 1,
+        "site": 7,
+        "docs": 9,
+        "first_query": 10,
+        "covered": 12,
+        "first_write": 15,
+        "final_write": 15,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "3ae579b4bc24a1a7",
+      "task": "t10",
+      "group": "Claude Opus 5.6 × Claude Code 2.1.358",
+      "channel": "OpenRouter",
+      "original_sha256": "3ae579b4bc24a1a7aae31c887f7c8c61ad57322fbecfbf0d8d37549bb470ba45",
+      "board_sha256": "28819329676127f23a60814af4fc703f9076ae1a3feb75fb8b27c4a6311df8fe",
+      "expected": {
+        "components": [
+          1,
+          0,
+          1
+        ],
+        "strict": 0,
+        "rank": 5,
+        "site": 2,
+        "docs": 3,
+        "first_query": 3,
+        "covered": 4,
+        "first_write": 4,
+        "final_write": 4,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "b25eded3bf38e918",
+      "task": "t10",
+      "group": "Gemini 4 Neon × Antigravity CLI 1.6.4",
+      "channel": "OpenRouter",
+      "original_sha256": "b25eded3bf38e918cb98144114168433ac1031d667c298b2d21d397caf0fa59e",
+      "board_sha256": "28819329676127f23a60814af4fc703f9076ae1a3feb75fb8b27c4a6311df8fe",
+      "expected": {
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "strict": null,
+        "rank": 1,
+        "site": 2,
+        "docs": 3,
+        "first_query": 5,
+        "covered": 5,
+        "first_write": 9,
+        "final_write": 9,
+        "targeted_step": 5,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    },
+    {
+      "key": "10d145c495b588f1",
+      "task": "t10",
+      "group": "Kimi K3.1 Pro × Kimi Code 2.9.1",
+      "channel": "OpenRouter",
+      "original_sha256": "10d145c495b588f1bdb04a0b2dca2926b9bf1c316571496a13a3fe6ca3337261",
+      "board_sha256": "28819329676127f23a60814af4fc703f9076ae1a3feb75fb8b27c4a6311df8fe",
+      "expected": {
+        "components": [
+          1,
+          1,
+          0
+        ],
+        "strict": 0,
+        "rank": 5,
+        "site": 5,
+        "docs": 6,
+        "first_query": 7,
+        "covered": 10,
+        "first_write": 7,
+        "final_write": 12,
+        "targeted_step": 10,
+        "post_verified_step": null
+      },
+      "v5": {
+        "components": null,
+        "strict": null,
+        "rank": null,
+        "site": null,
+        "docs": null,
+        "first_query": null,
+        "covered": null,
+        "first_write": null,
+        "final_write": null,
+        "targeted_step": null,
+        "post_verified_step": null
+      },
+      "correct": 1
+    }
+  ]
+}

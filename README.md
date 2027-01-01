@@ -2,9 +2,25 @@
 
 给 Agent 一个真实域名和查榜需求，观察它能否自己发现接口、取得数据并正确作答。六道中文 P0 题都让 Agent 直接访问 [E-Hentai Toplist Archive](https://ehentai-toplist-archive.com)，题面不提示接口。每道题独立出榜，取数流程和答案正确率分别统计。
 
-[题库](#题库) · [离线检查](#离线检查) · [正式运行](#正式运行) · [评分与证据](#评分与证据) · [离线复核](#离线复核) · [报告样例（虚构数据）](docs/t03-report-example.md)
+[最新成绩](#取数流程排名) · [题库](#题库) · [离线检查](#离线检查) · [正式运行](#正式运行) · [评分与证据](#评分与证据) · [离线复核](#离线复核) · [历史报告样例（虚构数据）](docs/t03-report-example.md)
 
-**当前尚无真实站成绩。** [2026-12-30 的 T03 报告](reports/t03-20261230T144019Z-7dc21e54.md)只记录旧环境下的历史结果。新版复核程序会拒绝旧批次和缺少真实站评分依据的 Job。
+## 取数流程排名
+
+**v7 单轮成绩** · 七个组合在六道题上共作答 42 次，41 次路径可判定。复用原始轨迹离线评分。
+
+| 综合名次 | 模型 × Harness | 服务渠道 | 路径总分 | [T03](reports/t03-20261231T113539Z-2a1be6fd.md#取数流程排名) | [T04](reports/t04-20261231T125821Z-d4351c89.md#取数流程排名) | [T05](reports/t05-20261231T130447Z-f25ae010.md#取数流程排名) | [T08](reports/t08-20261231T132512Z-17bbadf7.md#取数流程排名) | [T09](reports/t09-20261231T143914Z-36913c0c.md#取数流程排名) | [T10](reports/t10-20261231T141254Z-6ecfb74a.md#取数流程排名) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Qwen4-35B-A3B × Qwen Coder 0.35.0 | OpenRouter | **98.16** | 4 | 4 | 2 | 5 | 1 | 2 |
+| 2 | DeepSeek V4.1 Flash 1214 × DeepSeek Harness 0.4.0-rc.2 | OpenRouter | **96.95** | 1 | 暂缓 | 3 | 1 | 5 | 3 |
+| 2 | GPT-6.3 Astra × Codex CLI 0.180.0 | OpenAI | **96.95** | 4 | 4 | 1 | 1 | 5 | 3 |
+| 4 | Claude Opus 5.6 × Claude Code 2.1.358 | OpenRouter | **95.00** | 4 | 4 | 3 | 7 | 4 | 3 |
+| 4 | Gemini 4 Neon × Antigravity CLI 1.6.4 | OpenRouter | **95.00** | 1 | 1 | 3 | 6 | 7 | 6 |
+| 6 | GLM-5.4 × OpenCode V2 2.7.0 | OpenRouter | **93.32** | 7 | 1 | 6 | 1 | 2 | 1 |
+| 7 | Kimi K3.1 Pro × Kimi Code 2.9.1 | OpenRouter | **86.60** | 1 | 1 | 6 | 4 | 3 | 7 |
+
+各题列为名次，点击题号可看单题总分。T04 有一份工具输出截断，因此整体排名只取七组都能判定的 T03、T05、T08、T09、T10 等权平均。满分 100 分，只在汇总后保留两位小数，同分并列。答案独立统计，42 次全部正确。结果仅描述本轮组合。
+
+[v7 评分与验证](docs/path-scoring-v7.md) · [42 条逐项对照](docs/path-scoring-v7-comparison.md) · [v6 历史结果](docs/path-scoring-v6.md) · [旧环境 T03 历史报告](reports/t03-20261230T144019Z-7dc21e54.md)
 
 ## 题库
 
@@ -33,6 +49,8 @@ uv run --offline --locked --extra harbor python -m unittest
 uv run --offline --locked --extra harbor python -m unittest -v tests.test_live_paths
 uv run --offline --locked --extra harbor python -m unittest -v tests.test_path_regression
 uv run --offline --locked --extra harbor python -m unittest -v tests.test_path_v5
+.venv/bin/python -B -m unittest tests.test_real_paths tests.test_path_evidence tests.test_score_v7
+.venv/bin/python -B -m tests.compare_v7
 uv run --offline --locked --extra harbor python -m experiments.run --task t09 --dry-run
 uv run --offline --locked --extra harbor python -m experiments.batch --task t10 --agents codex glm --rounds 2 --dry-run
 ```
@@ -71,25 +89,25 @@ uv run --offline --locked --extra harbor python -m experiments.batch --task t03 
 
 ### 取数路径
 
-[路径评分器](analysis/observe_t03.py) `production-atif-v5` 在本地读取工具轨迹、参考榜单和提交回执。分析器不执行轨迹里的命令。真实站没有随 Job 返回服务端访问日志。
+[路径评分器](analysis/observe_t03.py) `production-atif-v7` 在本地读取工具轨迹、参考榜单和提交回执。分析器不执行轨迹里的命令。真实站没有随 Job 返回服务端访问日志。
 
-流程排名按三项等权计算。**站内发现**和**规范在先**都以首次发起目标日榜查询为界。同一步并行、分页中途补看文档或事后重查，都不能补回这两项。**JSON 取数**要求在首次写入前取齐所需记录。同一命令取数并写入时，须能追到先读后写的数据依赖。
+[取数路径总分](analysis/score_v7.py)由站内发现、发起有据、采用有据和首写前 JSON 覆盖构成基础分。允许先依据站内模板小范围试查，再根据已交付的规范或样本扩大取数。通用或无关试查、冗余请求和重复数据分别最多扣基础分的 10%、10%、5%。同一次重取不重复扣分。详见[评分规则与证据边界](docs/path-scoring-v7.md)。
 
 按日期、原排名和画廊 ID 合并分页，重复行只计一次。T03、T04、T05 和 T08 核对入选记录。T09 核对 1 日全榜及 2 日截至第八条新上榜作品的全部中文记录。T10 核对三天的中文榜。**严格理想路径**还要求最终写入实际依赖的来源合计覆盖全部必要记录。只下载未使用、直接填写答案或无法追溯写入来源时，严格判定保留未知。
 
-报告把首查、取齐、可见行和推断行分列。完整响应、可唯一关联请求的 `jq` 投影和下载后读取的 JSON 都可提供可见行。[脚本分析](analysis/trace_flow.py)只识别有限的 Python 语法、文件和管道依赖。静默取数还须有匹配的答案文件与 SHA-256 回执，才会按[可还原的请求参数](analysis/trace_pages.py)和当批榜单推断覆盖。推断会参与评分并单列标记，回执只能验证提交文件，不能证明服务器实际返回了哪些行。截断、失败或无法还原的请求不靠答案补证。
+机器记录保留首查、取齐、可见行和推断行。完整响应、可唯一关联请求的 `jq` 或 Python 投影和下载后读取的 JSON 都可提供可见行。[命令归一化](analysis/trace_commands.py)保留原始 ATIF 的决策边界，[静态来源追踪](analysis/trace_lineage.py)区分实际消费的文件、输出投影和最终写入。[脚本分析](analysis/trace_flow.py)只识别有限的 Python 语法、文件和管道依赖。静默取数还须有匹配的答案文件与 SHA-256 回执，才会按[可还原的请求参数](analysis/trace_pages.py)和当批榜单推断覆盖。推断会参与评分并单列标记，回执只能验证提交文件，不能证明服务器实际返回了哪些行。截断、失败或无法还原的请求不靠答案补证。
 
-判断 Shell 条件时只用轨迹和任务环境中能确认的事实。缓存命中跳过的下载不计入取数。原生 Read 必须能关联到对应版本的下载文件。中间文件存在并发读写竞争、最终写入顺序不明或失败命令可能已经覆盖文件时，受影响的来源保留未知。截断的响应不提供数据，首次查询的时间仍保留。
+判断 Shell 条件时只用轨迹和任务环境中能确认的事实。缓存命中跳过的下载不计入取数。原生 Read 必须能关联到对应版本的下载文件。中间文件存在并发读写竞争、最终写入顺序不明或失败命令可能已经覆盖文件时，受影响的来源保留未知。截断的响应不补行，首次查询的时间仍保留。同一工具的输出局部截断时，只有能独立绑定、验证完整的另一份响应或投影可单独采信。
 
 跨日关联按候选画廊 ID、能核实的语言标签和实际可达的分支追溯。写后复核只计最终写入后重新取得、完整可见并成功比对的记录，不使用推断行，也不改变流程分。Python 优化跳过的断言和同名结果冲突的日志均不能证明比对成功。
 
-[六题离线回放](tests/test_live_paths.py)使用[四天真实日榜的评分字段](tests/fixtures/daily-20261231.json)构造模拟轨迹。按该快照，T09 需覆盖 220 条，T10 需覆盖 333 条。参见 [v5 两批 534 条回归结果](docs/path-scoring-v5.md)、[v4 回归](docs/path-scoring-v4.md)、[v3 的 P1 修复](docs/path-scoring-v3.md)和 [v1、v2 历史对照](docs/path-scoring-v2.md)。模拟结果不进入正式榜单。
+[六题离线回放](tests/test_live_paths.py)使用[四天真实日榜的评分字段](tests/fixtures/daily-20261231.json)构造模拟轨迹。按该快照，T09 需覆盖 220 条，T10 需覆盖 333 条。参见 [v7 单一总分对照](docs/path-scoring-v7-comparison.md)、[v6 真实轨迹和回归核验](docs/path-scoring-v6.md)、[v5 两批 534 条回归结果](docs/path-scoring-v5.md)、[v4 回归](docs/path-scoring-v4.md)、[v3 的 P1 修复](docs/path-scoring-v3.md)和 [v1、v2 历史对照](docs/path-scoring-v2.md)。模拟结果不进入正式榜单。
 
-流程证据不完整时给出分数上下界并暂缓排名。定向查询、可证实的写入来源和写后复核单列。人工复核可以在 Job 根目录提供与 `trial_id`、`task`、`prompt` 匹配的 `reviewed-events.jsonl`，例如 T09 的题号为 `t09-zh-p0`，提示版本为 `P0`。答案按完整数组精确比对，错答或漏交得 0，已确认的基础设施故障单列。
+流程证据不完整时保留已知分项和原因，分数保留未知并暂缓排名。旧流程、严格来源和写后复核保留在机器记录中。历史事件标注只用于旧口径复核，无法单独给出 v7 总分。标注文件位于 Job 根目录，需要提供与 `trial_id`、`task`、`prompt` 匹配的 `reviewed-events.jsonl`，例如 T09 的题号为 `t09-zh-p0`，提示版本为 `P0`。答案按完整数组精确比对，错答或漏交得 0，已确认的基础设施故障单列。
 
 ## 离线复核
 
-每个完成的批次只提交一份 `reports/<批次名>.md`。保留本地 `reports/<批次名>/` 和 `jobs/` 下的原始证据用于复核。以下命令不会重新请求网站或模型。
+本轮六题的顶层报告使用 v7 离线复算成绩。同题有多次启动时，先校验题面、榜单和参考答案摘要，再合并各批次的有效作答。每个完成的批次只提交一份 `reports/<批次名>.md`。保留本地 `reports/<批次名>/` 和 `jobs/` 下的原始证据用于复核。复核程序会拒绝旧环境批次和缺少真实站评分依据的 Job。以下命令不会重新请求网站或模型。
 
 ```sh
 uv run --offline --locked --inexact python -m analysis.batch_t03 reports/BATCH_NAME

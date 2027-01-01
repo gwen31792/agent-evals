@@ -4,19 +4,16 @@ import ast
 import re
 import shlex
 
+from .trace_commands import literal_command
 from .trace_conditions import field_name
-from .trace_shell import APP, inspect_shell, interpreter_prefix, path_key
+from .trace_shell import ANSWER, APP, Shell, inspect_shell, interpreter_prefix, path_key
 
 
 def command(arguments):
     cmd = next((arguments[k] for k in ("command", "CommandLine", "cmd", "input")
                 if isinstance(arguments.get(k), str)), "")
-    # Codex code mode wraps a shell command in a literal template argument.
-    if "input" in arguments and cmd.count("`") == 2 and "${" not in cmd:
-        prefix, body, suffix = cmd.split("`")
-        if (re.search(r"(?:\(|\bcmd:\s*)$", prefix) and re.fullmatch(r"[\s})\];.a-zA-Z_]*", suffix)
-                and "await " in prefix):
-            return body.replace("\\n", "\n").replace("\\`", "`")
+    if "input" in arguments:
+        return literal_command(cmd) or cmd
     return cmd
 
 
@@ -336,3 +333,45 @@ def writer(cmd):
         return None
     kind, value = next(iter(writes[0]))
     return kind, value, prefix
+
+
+def failed_before_write(cmd, output, cwd):
+    """Only a top-level, earlier failing statement can rule out a later write."""
+    parsed = _python(cmd)
+    match = re.search(r'File "<(?:stdin|string)>", line (\d+), in <module>', output)
+    if not parsed or not match or ANSWER in parsed[0] or len(parsed[1]) > 32768:
+        return False
+    try:
+        tree = ast.parse(parsed[1])
+        line = int(match[1])
+        for i, node in enumerate(tree.body):
+            if (
+                node.lineno <= line <= node.end_lineno
+                and isinstance(node, (ast.Assert, ast.Assign, ast.For))
+                and all(prev.end_lineno < line for prev in tree.body[:i])
+            ):
+                effects = FileEffects(Shell(cwd))
+                effects.block(tree.body[: i + 1])
+                return ANSWER not in effects.shell.changed
+    except (SyntaxError, ValueError, RecursionError):
+        pass
+    return False
+
+
+def completed_prefix(cmd, output):
+    """Retain completed top-level statements preceding a later Python exception."""
+    parsed = _python(cmd)
+    m = re.search(r'File "<(?:stdin|string)>", line (\d+), in <module>', output)
+    if not parsed or not m or len(parsed[1]) > 32768:
+        return None
+    try:
+        tree = ast.parse(parsed[1])
+        boundary = int(m[1])
+        if not any(n.lineno <= boundary <= n.end_lineno for n in tree.body):
+            return None
+        done = [n for n in tree.body if n.end_lineno < boundary]
+        if done and all(not isinstance(n, (ast.Return, ast.Raise)) for n in done):
+            return "\n".join(parsed[1].splitlines()[: done[-1].end_lineno])
+    except (SyntaxError, ValueError, RecursionError):
+        pass
+    return None

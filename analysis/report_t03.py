@@ -78,12 +78,20 @@ def leaderboard(agents, rows, *, task=None):
             raise ValueError(f"duplicate {key}")
     if any(row["agent"] not in agents for row in rows):
         raise ValueError("unexpected batch agent")
+    # Old regression inputs contain only the three legacy process bits.
+    # Never fall back to those bits for a v7 row with an unknown score.
+    current = not rows or any("path_score" in r for r in rows)
+    if current and any("path_score" not in r and r["status"] == "valid" for r in rows):
+        raise ValueError("mixed legacy and current path metrics")
     groups = []
     for name, config in agents.items():
         group = aggregate([r for r in rows if r["agent"] == name])
         groups.append({"agent": name, **{k: config[k] for k in IDENTITY}, **group})
 
     def score(group):
+        if current:
+            value = group["path_score"]["value"]
+            return value if value is not None and not group["pending"] else -1
         p = group["process"]
         if not p["known"] or p["unknown"] or group["pending"]:
             return -1
@@ -94,7 +102,8 @@ def leaderboard(agents, rows, *, task=None):
         rank = i + 1 if not i or score(group) != score(groups[i - 1]) else groups[i - 1]["rank"]
         group["rank"] = rank if score(group) >= 0 else None
     return {"task": task_name(code), "origin": ORIGIN,
-            "path_metric": VERSION, "rank_by": "process.mean_path_match",
+            "path_metric": VERSION if current else "production-atif-v6",
+            "rank_by": "path_score.value" if current else "process.mean_path_match",
             "groups": groups, "total": aggregate(rows)}
 
 
@@ -137,7 +146,7 @@ def displayed_score(p):
 
 
 def trace_row(row):
-    p = row.get("process") or {}
+    p = row.get("process") or row.get("path_diagnostics") or {}
     d = p.get("components", {})
 
     def step(key):
@@ -147,6 +156,14 @@ def trace_row(row):
     if docs != "—" and p.get("query_step") is not None and not d.get("docs_before_query"):
         docs += "（同一步）" if p["docs_step"] == p["query_step"] else "（较晚）"
     source = SOURCE.get(p.get("source_evidence"), "证据不足")
+    if p.get("reason") == "insufficient_rows":
+        source = f"取数覆盖不足（{p['covered_rows']}/{p['required_rows']}）"
+    elif p.get("reason") == "unconfirmed_write":
+        source = "未证实写入"
+    elif p.get("reason") == "no_query":
+        source = "未识别日榜请求"
+    if p.get("late_coverage"):
+        source += "（首次写入后才取齐）"
     if p.get("source_steps"):
         source = f"第 {'、'.join(map(str, p['source_steps']))} 步 · {source}"
     if p.get("source_inferred"):
@@ -160,7 +177,53 @@ def trace_row(row):
             step("write_step"), source, check, percent(row.get("path_match"))]
 
 
+def score_text(value):
+    return "未知" if value is None else f"{value:.2f}"
+
+
+def score_table(groups, labels=None):
+    def display(group):
+        if labels:
+            return labels[group["agent"]]
+        return (f"{group['model']} × {group['harness']} {group['version']}", group["provider"])
+
+    return table(["名次", "模型 × Harness", "服务渠道", "路径总分"], [
+        [g["rank"] or "暂缓", *display(g),
+         score_text(g["path_score"]["value"]) if g["rank"] else "暂缓排名"]
+        for g in groups
+    ])
+
+
+def score_report(summary, rows, manifest):
+    code = task_code(summary["task"])
+    lines = [f"# {code.upper()} {TASKS[code]} · 中文 P0 · 取数路径总分", "",
+             f"评分器 `{VERSION}` · [真实站]({ORIGIN})", ""]
+    if manifest is None:
+        lines += ["离线复核，仅含指定的 Job。", ""]
+    else:
+        lines += [f"批次 `{manifest['batch_id']}` · {BATCH_STATUS[manifest['status']]} · "
+                  f"{manifest['rounds']} 轮", ""]
+        if manifest.get("original_manifest_sha256"):
+            lines += ["使用原始轨迹离线重评，未增加作答。", ""]
+    lines += ["## 取数流程排名", "", *score_table(summary["groups"]),
+              "满分 100 分，按未舍入的单次分数求平均，保留两位小数，同分并列。"
+              "有未判定作答或待核对记录时暂缓排名。答案正确性独立统计。", "",
+              "<details>", "<summary>批次记录</summary>", ""]
+    labels = {g["agent"]: (f"{g['model']} × {g['harness']} {g['version']}", g["provider"])
+              for g in summary["groups"]}
+    lines += ["## 答案正确率", ""]
+    lines += table(["模型 × Harness", "服务渠道", "答对 / 有效", "正确率"],
+                   [[*labels[g["agent"]], f"{g['answers']['correct']}/{g['valid']}",
+                     percent(g["answers"]["accuracy"])] for g in summary["groups"]])
+    lines += table(["轮", "模型 × Harness", "服务渠道", "状态", "Job ID", "Trial ID"],
+                   [[r.get("round"), *labels[r["agent"]], STATUS[r["status"]],
+                     r.get("job_id"), r.get("trial_id")] for r in rows])
+    return "\n".join(lines + ["</details>", ""])
+
+
 def markdown(summary, rows, manifest=None):
+    if summary["rank_by"] == "path_score.value":
+        return score_report(summary, rows, manifest)
     groups, total = summary["groups"], summary["total"]
     code = task_code(summary.get("task", task_name("t03")))
     title = f"{code.upper()} {TASKS[code]} · 中文"
@@ -288,6 +351,8 @@ def save_json(path, value):
 
 
 def write_report(directory, manifest, rows, *, final_path=None):
+    if manifest.get("path_metric") == VERSION:
+        rows = [{"path_score": None, **row} for row in rows]
     summary = leaderboard(manifest["agents"], rows, task=manifest.get("task"))
     if manifest["status"] in ("reference_changed", "reference_unverified"):
         for group in summary["groups"]:
@@ -301,8 +366,49 @@ def write_report(directory, manifest, rows, *, final_path=None):
     return summary
 
 
+def compare_scores(directory, previous, summary, before, after):
+    prior = {g["agent"]: g for g in previous["groups"]}
+    if set(prior) != {g["agent"] for g in summary["groups"]}:
+        raise ValueError("comparison requires the same groups")
+    legacy = previous.get("rank_by") == "process.mean_path_match"
+    if not legacy and previous.get("rank_by") != summary["rank_by"]:
+        raise ValueError("unrecognized baseline measure")
+    diff = []
+    for a, b in zip(before, after, strict=True):
+        if a.get("trial_id") != b.get("trial_id") or a["agent"] != b["agent"]:
+            raise ValueError("comparison requires matching trial ids")
+        prev = (a.get("path_score") or {}).get("value")
+        if legacy:
+            match = (a.get("process") or {}).get("match")
+            prev = None if match is None else match * 100
+        diff.append(dict(agent=b["agent"], trial_id=b.get("trial_id"), before=prev,
+                         after=(b.get("path_score") or {}).get("value")))
+    changes = []
+    lines = ["# 同批次离线重评", "", f"{previous['path_metric']} → {VERSION}，得分统一展示为百分制。", ""]
+    for g in summary["groups"]:
+        a = prior[g["agent"]]
+        checked = aggregate([r for r in before if r["agent"] == g["agent"]])
+        field = "process" if legacy else "path_score"
+        if any(checked[field].get(k) != a[field][k] for k in
+               (("component_counts", "known", "mean_path_match") if legacy else ("known", "value"))):
+            raise ValueError("baseline scores differ from original trials")
+        old = a[field].get("mean_path_match" if legacy else "value")
+        changes.append(dict(agent=g["agent"], old_rank=a["rank"], new_rank=g["rank"],
+                            old_score=old * 100 if legacy and old is not None else old,
+                            new_score=g["path_score"]["value"]))
+    save_json(directory / "comparison.json", {"from": previous["path_metric"], "to": VERSION,
+                                             "groups": changes, "trials": diff})
+    lines += table(["模型 × Harness", "服务渠道", "原名次", "新名次", "原分", "新分"],
+                   [[f"{g['model']} × {g['harness']} {g['version']}", g["provider"],
+                     c["old_rank"], c["new_rank"], score_text(c["old_score"]), score_text(c["new_score"])]
+                    for g, c in zip(summary["groups"], changes, strict=True)])
+    save(directory / "comparison.md", "\n".join(lines))
+
+
 def compare_versions(directory, previous, summary, before, after):
     """Use the saved baseline ranks, never re-rank old trials with new rules."""
+    if summary["rank_by"] == "path_score.value":
+        return compare_scores(directory, previous, summary, before, after)
     if previous.get("rank_by") != summary["rank_by"]:
         return
     old = {group["agent"]: group for group in previous["groups"]}

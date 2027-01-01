@@ -30,24 +30,33 @@ class Page:
     next_url: str | None
 
 
-def reconstruct(url, boards):
+def reconstruct(url, boards, *, extended=False):
     """Only reconstruct fully specified queries on fields preserved by Reference.project."""
     params = query(url)
     if not params or params.keys() - {"list_date", "period_type", "locale", "view", "limit", "page",
                                       "rank_from", "rank_to", "gallery_type", "tag", "tag_mode"}:
         return None
     date = params.get("list_date")
-    if (date not in boards or params.get("period_type") != "day" or params.get("locale", "en") != "en"
-            or params.get("view", "compact") not in ("full", "compact")
-            or params.get("tag_mode", "or") not in ("or", "and")
-            or ("rank_from" in params) != ("rank_to" in params)):
+    if (
+        date not in boards
+        or params.get("period_type") != "day"
+        or not (
+            params.get("locale", "en") == "en"
+            or extended
+            and params.get("locale") == "zh"
+            and "tag" not in params
+        )
+        or params.get("view", "compact") not in ("full", "compact")
+        or params.get("tag_mode", "or") not in ("or", "and")
+        or ("rank_from" in params) != ("rank_to" in params)
+    ):
         return None
     try:
-        limit, page = int(params["limit"]), int(params.get("page", "1"))
+        limit, page = int(params.get("limit", 20) if extended else params["limit"]), int(params.get("page", "1"))
         low, high = int(params.get("rank_from", 1)), int(params.get("rank_to", 1000))
     except (ValueError, KeyError):
         return None
-    if not (1 <= limit <= 100 and 1 <= page <= 1000 and 1 <= low <= high <= 1000):
+    if not (1 <= limit <= (1000 if extended else 100) and 1 <= page <= 1000 and 1 <= low <= high <= 1000):
         return None
     # A percent-encoded comma belongs to the tag itself, not to the array separator.
     if re.search(r"(?:^|[?&])(?:tag|gallery_type)=[^&]*%2c", url, re.I):

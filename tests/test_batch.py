@@ -286,7 +286,7 @@ class BatchTests(unittest.TestCase):
             self.assertEqual((self.root / "output.md").read_bytes(), original["report.md"])
             self.assertFalse((self.root / "v2.md").exists())
             second = read_json(copy / "manifest.json")
-            self.assertEqual(second["path_metric"], "production-atif-v5")
+            self.assertEqual(second["path_metric"], "production-atif-v7")
             self.assertEqual(second["original_inputs"], m["inputs"])
             self.assertEqual(second["original_manifest_sha256"], digest(original["manifest.json"]))
             self.assertEqual(len(batch_t03.replay(second)), 1)

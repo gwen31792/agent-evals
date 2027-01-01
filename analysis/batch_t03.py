@@ -15,8 +15,22 @@ from .summarize_t03 import measurements, read_trial
 
 JOBS = ROOT / "jobs"
 EVIDENCE_ERRORS = (AttributeError, KeyError, OSError, TypeError, ValueError, IndexError)
-OBSERVATION_FILES = ("observe_t03.py", "classify_path.py", "trace_source.py", "trace_pages.py", "trace_flow.py",
-                     "trace_shell.py", "trace_conditions.py")
+OBSERVATION_FILES = (
+    "score_v7.py",
+    "summarize_t03.py",
+    "report_t03.py",
+    "trace_requests.py",
+    "observe_t03.py",
+    "classify_path.py",
+    "trace_source.py",
+    "trace_pages.py",
+    "trace_flow.py",
+    "trace_shell.py",
+    "trace_conditions.py",
+    "trace_commands.py",
+    "trace_lineage.py",
+    "trace_delivery.py",
+)
 
 
 def inputs(task="t03"):
@@ -107,7 +121,7 @@ def audit_attempt(attempt, config):
     row.update({k: config[k] for k in IDENTITY})
     row["reference_sha256"] = config["reference"]["sha256"]
     row.update(status="pending", reason="evidence_unverified", correct=None, ideal_path=None, path_match=None,
-               path_status="pending", infrastructure_error=None, usage_delta_usd=attempt.get("usage_delta_usd"),
+               path_status="pending", path_score=None, infrastructure_error=None, usage_delta_usd=attempt.get("usage_delta_usd"),
                elapsed_seconds=attempt.get("elapsed_seconds"))
     if attempt.get("blocked"):
         return row | {"reason": "launcher_blocked"}

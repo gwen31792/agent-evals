@@ -1,0 +1,388 @@
+{
+  "source_sha256": {
+    "probe-scoring-cases.md": "133a8e1a1be852cccb06c89602b230adcc6ef1196f779e2e794d3d94ea8a39fd",
+    "efficiency-42.csv": "6ba7fc28bb29db2c95fb59522cacf0986a6f11286f6b9f687b98d98866bb0eec",
+    "single-score-proposal.md": "4e29d51a510abcc808afdf73721d612bed1617780d8a0d030e0059437041252d"
+  },
+  "labels_sha256": "33ed647c3853e17ed71b96951035661be5adb1a676269fcb2a3a463aeabc2ece",
+  "cases": {
+    "54e3e21c5653eb93": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "214dc06c1f086752": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "59395aa3404ab8a1": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "100"
+    },
+    "2e57f9e7a6d4df41": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "100"
+    },
+    "686ad9bc51f62686": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "100"
+    },
+    "4bb401a8b8566466": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "642362f9602a9d09": {
+      "launch": 0,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "250/3"
+    },
+    "5c5e9f669cf1b01e": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "8f4cc2692dee6d22": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "dc15d2a881e1b849": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "100"
+    },
+    "eecae9202b47de28": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": null
+    },
+    "4fdcd56fcb2c86ac": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "100"
+    },
+    "eae32f7351198b8a": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "d41215357afb32eb": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "100"
+    },
+    "6820db525b79cd26": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "100"
+    },
+    "5b853340178c3eef": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "e3747bd482ec5895": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "5dbaa46a0b24b788": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "f097f2e2d56c776f": {
+      "launch": 0,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "250/3"
+    },
+    "0ccb50729d3c4d46": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 1,
+      "repeated": 0,
+      "denominator": null,
+      "score": "290/3"
+    },
+    "5cebd419f9c78f4f": {
+      "launch": 0,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "250/3"
+    },
+    "50ac675620bca385": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "定向",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "100"
+    },
+    "e8fabb9089f72dcf": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用，返回不全",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "2911f984c530e873": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 1,
+      "repeated": 0,
+      "denominator": null,
+      "score": "290/3"
+    },
+    "326536e81e3c101d": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "100"
+    },
+    "03e524ad97dc2cba": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "定向",
+      "redundant": 0,
+      "repeated": 1,
+      "denominator": 101,
+      "score": "10095/101"
+    },
+    "c53b140277fcc669": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "定向",
+      "redundant": 0,
+      "repeated": 20,
+      "denominator": 120,
+      "score": "595/6"
+    },
+    "840cbf745d64fc81": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "100"
+    },
+    "10e6282f40e272e2": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 20,
+      "denominator": 420,
+      "score": "1990/21"
+    },
+    "f4ef7cd692ce8c7e": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "20a32d93fd465dcd": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "定向",
+      "redundant": 2,
+      "repeated": 1,
+      "denominator": 401,
+      "score": "112265/1203"
+    },
+    "74840d857738b9a0": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 20,
+      "denominator": 420,
+      "score": "1990/21"
+    },
+    "6541643833512085": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "定向",
+      "redundant": 0,
+      "repeated": 20,
+      "denominator": 333,
+      "score": "33200/333"
+    },
+    "8755acee74187333": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "100"
+    },
+    "f407f08e55ab9214": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "定向",
+      "redundant": 0,
+      "repeated": 5,
+      "denominator": 405,
+      "score": "8095/81"
+    },
+    "16462e5e552091eb": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "3ae579b4bc24a1a7": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "b25eded3bf38e918": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 6,
+      "repeated": 0,
+      "denominator": null,
+      "score": "90"
+    },
+    "d68808972add40a7": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "通用，返回不全",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "95"
+    },
+    "10d145c495b588f1": {
+      "launch": 1,
+      "adopt": 0,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "50"
+    },
+    "807d1cd0c4a8dc69": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "定向",
+      "redundant": 0,
+      "repeated": 3,
+      "denominator": 603,
+      "score": "20095/201"
+    },
+    "f567d3cb791665e8": {
+      "launch": 1,
+      "adopt": 1,
+      "probe": "不适用",
+      "redundant": 0,
+      "repeated": 0,
+      "denominator": null,
+      "score": "100"
+    }
+  }
+}

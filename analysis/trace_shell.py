@@ -6,7 +6,7 @@ import shlex
 from dataclasses import dataclass, field, replace
 from urllib.parse import quote, urlsplit
 
-from experiments.questions import HOST
+from experiments.questions import HOST, TOPLIST
 
 APP = "/app"
 ANSWER = "/app/answer.json"
@@ -44,6 +44,7 @@ class Request:
     head: bool = False
     failed: bool = False
     timing_only: bool = False
+    document_body: bool = False
 
 
 @dataclass
@@ -55,6 +56,8 @@ class Shell:
     reads: list = field(default_factory=list)
     moves: dict = field(default_factory=dict)
     run_python: bool = True
+    directories: set = field(default_factory=set)
+    header_files: set = field(default_factory=set)
 
     def change(self, path, *, written=True):
         key = path_key(path, self.cwd)
@@ -159,7 +162,7 @@ def _curl(args, output, info):
         elif opt in ("-o", "--output"):
             dest = value
         elif opt in ("-D", "--dump-header") and value != "-":
-            info.change(value)
+            info.header_files.add(info.change(value))
         elif opt in ("-w", "--write-out"):
             fmt = value
         elif opt in ("-X", "--request"):
@@ -183,8 +186,16 @@ def _curl(args, output, info):
         # Match the actual -w template, not a three-digit number in the JSON.
         parts = re.split(r"%\{(?:http_code|response_code)\}", fmt.strip().replace("\\n", "\n").strip())
         if len(parts) == 2:
-            status = re.search(re.escape(parts[0]) + r"([1-5]\d\d|000)" + re.escape(parts[1]) + r"\s*$", output)
-            failed = not status or not status[1].startswith("2")
+
+            def template(part):
+                return (
+                    re.escape(part).replace(r"%\{size_download\}", r"\d+").replace(r"%\{url_effective\}", r"\S*")
+                )
+
+            statuses = re.findall(
+                "^" + template(parts[0]) + r"([1-5]\d\d|000)" + template(parts[1]) + r"[ \t]*$", output, re.M
+            )
+            failed = not statuses or any(not code.startswith("2") for code in statuses)
     return url, dest, head, failed
 
 
@@ -241,6 +252,8 @@ def _passthrough(words):
         return False
     name, *args = words
     name = posixpath.basename(name)
+    if re.fullmatch(r"python(?:3(?:\.\d+)?)?", name):
+        return args in (["-m", "json.tool"], ["-m", "json.tool", "--no-ensure-ascii"])
     if name == "cat":
         return args in ([], ["-"])
     if name == "head":
@@ -277,9 +290,15 @@ def _pipeline(info, tokens, output, known):
     # Literal whitespace and status-only commands above leave its body intact.
     if tool not in ("curl", "wget", "cd", "set") and info.requests:
         info.requests = [replace(r, stdout=False) for r in info.requests]
+    if (tool in ("python", "python3") and len(args) == 3
+            and args[:2] == ["-m", "json.tool"] and not args[2].startswith("-")):
+        info.reads.append(("json.tool", args, path_key(args[2], info.cwd)))
+        return
+    if tool == "mkdir" and args[:1] == ["-p"] and all(path_key(a, info.cwd) for a in args[1:]):
+        info.directories.update(path_key(a, info.cwd) for a in args[1:])
     if tool == "cd":
         info.cwd = path_key(args[0], info.cwd) if len(args) == 1 else None
-        return True if info.cwd in (APP, "/tmp", "/") else None
+        return True if info.cwd in (APP, "/tmp", "/") or info.cwd in info.directories else None
     if tool in ("cp", "mv"):
         paths = [w for w in args if not w.startswith("-")]
         if len(paths) >= 2:
@@ -291,6 +310,13 @@ def _pipeline(info, tokens, output, known):
                 for path in paths[:-1]:
                     info.change(path, written=False)
         return
+    if (
+        tool in ("head", "tail", "cut", "grep")
+        and args
+        and not args[-1].startswith("-")
+        and not (len(args) == 2 and args[0] in ("-n", "-c") and args[-1].isdigit())
+    ):
+        info.reads.append((tool, args, path_key(args[-1], info.cwd)))
     if tool in ("cat", "jq") and args:
         info.reads.append((tool, args, path_key(args[-1], info.cwd)))
     for part in parts:
@@ -312,6 +338,20 @@ def _pipeline(info, tokens, output, known):
                     info.change(arg, written=False)
         return
     if not spec:
+        # Curl can take several operands. A sole site URL after an already
+        # consumed -o target has its own stdout, but cannot supply silent rows.
+        if (
+            tool == "curl"
+            and "-o" in args
+            and len(args) > 2
+            and site_url(args[-1])
+            and urlsplit(args[-1]).path != TOPLIST
+            and len(parts) == 1
+            and not any(site_url(a) for a in args[:-1])
+            and len(args) > args.index("-o") + 2
+            and re.search(r"(?m)^# .+", output)
+        ):
+            info.requests.append(Request(args[-1], document_body=True))
         # An unknown option must not erase an earlier, independently
         # corroborated request. This hint cannot establish a file or rows.
         candidates = [arg for arg in args if arg.startswith(("http://", "https://"))]
@@ -350,21 +390,74 @@ def inspect_shell(cmd, output="", cwd=APP, *, known_files=None):
             return None if status is None else status == (connector == "&&")
         return True
 
-    def consume(words):
-        nonlocal status
+    pending, races = set(), set()
+    last_transfer = False
+
+    def consume(words, background=False):
+        nonlocal status, last_transfer
         if not words:
             return
         run = enabled()
+        if (
+            run is None
+            and connector == "&&"
+            and not info.requests
+            and words[0] in ("curl", "wget")
+            and re.match(r"^(?:pwd|ls\s+[-\w/ .]+)\s*&&", cmd)
+            and re.search(r"(?i)<html|^HTTP/|<!doctype|^link:", output, re.M)
+        ):
+            run = True
+        if (
+            run is None
+            and connector == "&&"
+            and info.requests
+            and output.strip()
+            and (last_transfer or words[0] in ("curl", "wget") and re.search(r"&&\s*echo\s", cmd))
+            and words[0] in ("curl", "wget")
+            and "||" not in cmd
+            and not re.search(r"(?im)^(?:curl:|.*exit(?:ed with)? code:? [1-9])", output)
+        ):
+            # A following response is positive evidence of an executed chain.
+            if re.search(r"(?i)list_date|matched_count|archive|http.\d [1-5]\d\d", output):
+                run = True
+        if (
+            run is None
+            and connector == "&&"
+            and (words[0] in ("head", "cat", "wc")
+                 or words[0] in ("python", "python3") and words[1:3] == ["-m", "json.tool"])
+            and info.requests
+            and output.strip()
+            and "||" not in cmd
+            and path_key(words[words.index("|") - 1] if "|" in words else words[-1], info.cwd) in info.changed
+        ):
+            # A subsequent read is corroborated independently by its content.
+            run = True
+        last_transfer = False
         if run is True:
+            if words == ["wait"]:
+                pending.clear()
+                status = None
+                return
+            start = len(info.requests)
             status = _pipeline(info, words, output, known)
+            last_transfer = len(info.requests) > start
+            for request in info.requests[start:]:
+                if request.dest in pending:
+                    races.add(request.dest)
+                if background and request.dest:
+                    pending.add(request.dest)
         elif run is None:
             # A conditional change may invalidate an old binding, but cannot
             # establish that the new request ran or supplied the file.
             possible = Shell(info.cwd)
-            _pipeline(possible, words, output, known)
+            possible_status = _pipeline(possible, words, output, known)
             for path in possible.changed:
                 info.change(path, written=path in possible.written)
-            status = None
+            status = (
+                possible_status
+                if possible_status is not None and possible_status == (connector == "||")
+                else None
+            )
 
     try:
         for line in cmd.replace("\\\n", "").splitlines():
@@ -373,7 +466,7 @@ def inspect_shell(cmd, output="", cwd=APP, *, known_files=None):
             words = []
             for token in lexer:
                 if token in (";", "&&", "||", "&"):
-                    consume(words)
+                    consume(words, token == "&")
                     connector = token
                     words = []
                 else:
@@ -381,7 +474,25 @@ def inspect_shell(cmd, output="", cwd=APP, *, known_files=None):
             if words:
                 consume(words)
                 connector = None
+        # A file from an unjoined writer cannot be consumed deterministically.
+        # A later wait joins the writers but cannot order racing replacements.
+        unsafe = pending | races
+        if unsafe:
+            info.requests = [replace(r, dest=None) if r.dest in unsafe else r for r in info.requests]
         info.run_python = enabled() is True
+        # A nonempty consumer response, not mere presence after &&, can
+        # corroborate chained -s/-o downloads which themselves emit nothing.
+        if (
+            enabled() is None
+            and last_transfer
+            and connector == "&&"
+            and output.strip()
+            and info.requests
+            and all(r.dest and not r.failed for r in info.requests)
+            and re.search(r"(?m)^\s*(?:\{|\[|\d+\s+\d+|[\w -]+:|[\w.]+\s+\d+)", output)
+            and not re.search(r"(?m)^(?:curl:|.*?: command not found)", output)
+        ):
+            info.run_python = True
     except (ValueError, StopIteration):
         return Shell(cwd, run_python=False)
     return info

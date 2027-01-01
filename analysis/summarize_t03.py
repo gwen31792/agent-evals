@@ -15,13 +15,17 @@ from .check_t03_job import read_json
 from .check_t03_openrouter import check_job as check_openrouter
 from .classify_path import classify_path, path_counts
 from .observe_t03 import infer_path, measure_process
+from .score_v7 import summary as score_summary
 
 
 def reviewed_path(job, trial_id, trial, grading=None, code="t03"):
     """Use only this trial's normalized observations, never a saved score or combined flag."""
     path = job / "reviewed-events.jsonl"
     if not path.exists():
-        inferred = infer_path(trial, grading) if trial else None
+        diagnostics = {}
+        inferred = infer_path(trial, grading, diagnostics=diagnostics) if trial else None
+        if not inferred and diagnostics:
+            return {"diagnostics": diagnostics}, "pending"
         return inferred, "auto" if inferred and inferred["path_known"] else "pending"
     trial, = read_lines(path)
     if (trial["trial_id"] != trial_id or trial["prompt"] != "P0"
@@ -80,16 +84,27 @@ def read_trial(job):
             status = "invalid_review"
     path = path or {}
     return {
-        "task": task_name(code), "reference_sha256": report.get("reference_sha256"),
-        "job_id": report["job_id"], "trial_id": report["trial_id"],
-        "model": report["model"], "provider": info["model_info"]["provider"],
-        "harness": info["name"], "version": info["version"],
-        "infrastructure_error": error, "correct": report["correct"],
-        "ideal_path": path.get("ideal_path"), "path_status": status,
+        "task": task_name(code),
+        "reference_sha256": report.get("reference_sha256"),
+        "job_id": report["job_id"],
+        "trial_id": report["trial_id"],
+        "model": report["model"],
+        "provider": info["model_info"]["provider"],
+        "harness": info["name"],
+        "version": info["version"],
+        "infrastructure_error": error,
+        "correct": report["correct"],
+        "ideal_path": path.get("ideal_path"),
+        "path_status": status,
+        "path_score": path.get("path_score"),
         "process": path.get("process"),
-        "path_match": path.get("path_match"), "path_components": path.get("path_components"),
-        "first_discovery": path.get("first_discovery"), "data_source": path.get("data_source"),
-        "diagnosis": report.get("diagnosis"), "task_digest": report.get("task_digest"),
+        "path_diagnostics": path.get("diagnostics"),
+        "path_match": path.get("path_match"),
+        "path_components": path.get("path_components"),
+        "first_discovery": path.get("first_discovery"),
+        "data_source": path.get("data_source"),
+        "diagnosis": report.get("diagnosis"),
+        "task_digest": report.get("task_digest"),
         **measurements(trial, result, report),
     }
 
@@ -119,6 +134,7 @@ def summarize(rows):
     correct = sum(row["correct"] for row in valid)
     return {
         "valid": len(valid), "excluded": len(rows) - len(valid),
+        "path_score": score_summary(valid),
         "process": process_summary(valid), "paths": paths,
         "answers": {"correct": correct, "incorrect": len(valid) - correct,
                     "accuracy": correct / len(valid) if valid else None},
@@ -174,14 +190,9 @@ def main():
     for group in [*report["groups"], report["total"]]:
         title = (f"{group['model']} · {group['harness']} {group['version']} · {group['provider']}"
                  if "model" in group else "合计")
-        process, paths, answers = group["process"], group["paths"], group["answers"]
         print(f"{title}  有效 {group['valid']}  排除 {group['excluded']}")
-        print(f"  流程  平均吻合度 {percent(process['mean_path_match'])}"
-              f"  三项全中率 {percent(process['ideal_path_rate'])}  可判定率 {percent(process['path_coverage'])}")
-        print(f"  严格来源  理想 {paths['ideal']}  非理想 {paths['non_ideal']}  未知 {paths['unknown']}"
-              f"  已判定中理想占比 {percent(paths['ideal_path_rate'])}  可判定率 {percent(paths['path_coverage'])}"
-              f"  平均吻合度 {percent(paths['mean_path_match'])}")
-        print(f"  答案  答对 {answers['correct']}  答错 {answers['incorrect']}  正确率 {percent(answers['accuracy'])}")
+        value = group["path_score"]["value"]
+        print(f"  路径总分 {value:.2f}" if value is not None else "  路径总分 未知")
 
 
 if __name__ == "__main__":
