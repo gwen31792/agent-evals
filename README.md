@@ -1,24 +1,24 @@
 # agent-evals
 
-给 Agent 一个真实域名和查榜需求，观察它能否自己发现接口、取得数据并正确作答。六道中文 P0 题都让 Agent 直接访问 [E-Hentai Toplist Archive](https://ehentai-toplist-archive.com)，题面不提示接口。每道题独立出榜，取数流程和答案正确率分别统计。
+给 Agent 一个真实域名和查榜需求，观察它能否自己发现接口、取得数据并正确作答。六道中文 P0 题都让 Agent 直接访问 [E-Hentai Toplist Archive](https://ehentai-toplist-archive.com)，题面不提示接口。跨题总分衡量取数流程，答案正确率单独统计。
 
-[最新成绩](#取数流程排名) · [题库](#题库) · [离线检查](#离线检查) · [正式运行](#正式运行) · [评分与证据](#评分与证据) · [离线复核](#离线复核) · [历史报告样例（虚构数据）](docs/t03-report-example.md)
+**[六题总榜与单题得分](reports/README.md)** · [题库](#题库) · [离线检查](#离线检查) · [正式运行](#正式运行) · [评分与证据](#评分与证据) · [离线复核](#离线复核) · [历史报告样例（虚构数据）](docs/t03-report-example.md)
 
 ## 取数流程排名
 
-**v7 单轮成绩** · 七个组合在六道题上共作答 42 次，41 次路径可判定。复用原始轨迹离线评分。
+**v7 单轮成绩** · 七组共作答 42 次，答案全部正确，41 次取数路径可判定。下表按路径总分排名，各题列显示单题名次。
 
-| 综合名次 | 模型 × Harness | 服务渠道 | 路径总分 | [T03](reports/t03-20261231T113539Z-2a1be6fd.md#取数流程排名) | [T04](reports/t04-20261231T125821Z-d4351c89.md#取数流程排名) | [T05](reports/t05-20261231T130447Z-f25ae010.md#取数流程排名) | [T08](reports/t08-20261231T132512Z-17bbadf7.md#取数流程排名) | [T09](reports/t09-20261231T143914Z-36913c0c.md#取数流程排名) | [T10](reports/t10-20261231T141254Z-6ecfb74a.md#取数流程排名) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Qwen4-35B-A3B × Qwen Coder 0.35.0 | OpenRouter | **98.16** | 4 | 4 | 2 | 5 | 1 | 2 |
-| 2 | DeepSeek V4.1 Flash 1214 × DeepSeek Harness 0.4.0-rc.2 | OpenRouter | **96.95** | 1 | 暂缓 | 3 | 1 | 5 | 3 |
-| 2 | GPT-6.3 Astra × Codex CLI 0.180.0 | OpenAI | **96.95** | 4 | 4 | 1 | 1 | 5 | 3 |
-| 4 | Claude Opus 5.6 × Claude Code 2.1.358 | OpenRouter | **95.00** | 4 | 4 | 3 | 7 | 4 | 3 |
-| 4 | Gemini 4 Neon × Antigravity CLI 1.6.4 | OpenRouter | **95.00** | 1 | 1 | 3 | 6 | 7 | 6 |
-| 6 | GLM-5.4 × OpenCode V2 2.7.0 | OpenRouter | **93.32** | 7 | 1 | 6 | 1 | 2 | 1 |
-| 7 | Kimi K3.1 Pro × Kimi Code 2.9.1 | OpenRouter | **86.60** | 1 | 1 | 6 | 4 | 3 | 7 |
+| 名次 | 模型 | 路径总分 | Harness | 服务渠道 | [T03](reports/t03-20261231T113539Z-2a1be6fd.md#取数流程排名) | [T05](reports/t05-20261231T130447Z-f25ae010.md#取数流程排名) | [T08](reports/t08-20261231T132512Z-17bbadf7.md#取数流程排名) | [T09](reports/t09-20261231T143914Z-36913c0c.md#取数流程排名) | [T10](reports/t10-20261231T141254Z-6ecfb74a.md#取数流程排名) | [T04（不计入）](reports/t04-20261231T125821Z-d4351c89.md#取数流程排名) |
+| ---: | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Qwen4-35B-A3B | **98.16** | Qwen Coder 0.35.0 | OpenRouter | 4 | 2 | 5 | 1 | 2 | 4 |
+| 2 | DeepSeek V4.1 Flash 1214 | **96.95** | DeepSeek Harness 0.4.0-rc.2 | OpenRouter | 1 | 3 | 1 | 5 | 3 | 暂缓 |
+| 2 | GPT-6.3 Astra | **96.95** | Codex CLI 0.180.0 | OpenAI | 4 | 1 | 1 | 5 | 3 | 4 |
+| 4 | Claude Opus 5.6 | **95.00** | Claude Code 2.1.358 | OpenRouter | 4 | 3 | 7 | 4 | 3 | 4 |
+| 4 | Gemini 4 Neon | **95.00** | Antigravity CLI 1.6.4 | OpenRouter | 1 | 3 | 6 | 7 | 6 | 1 |
+| 6 | GLM-5.4 | **93.32** | OpenCode V2 2.7.0 | OpenRouter | 7 | 6 | 1 | 2 | 1 | 1 |
+| 7 | Kimi K3.1 Pro | **86.60** | Kimi Code 2.9.1 | OpenRouter | 1 | 6 | 4 | 3 | 7 | 1 |
 
-各题列为名次，点击题号可看单题总分。T04 有一份工具输出截断，因此整体排名只取七组都能判定的 T03、T05、T08、T09、T10 等权平均。满分 100 分，只在汇总后保留两位小数，同分并列。答案独立统计，42 次全部正确。结果仅描述本轮组合。
+DeepSeek 的 T04 工具输出被截断。七组统一按 T03、T05、T08、T09、T10 五题等权平均，满分 100 分，汇总后保留两位小数，同分并列。结果仅描述本轮模型与 Harness 组合。
 
 [v7 评分与验证](docs/path-scoring-v7.md) · [42 条逐项对照](docs/path-scoring-v7-comparison.md) · [v6 历史结果](docs/path-scoring-v6.md) · [旧环境 T03 历史报告](reports/t03-20261230T144019Z-7dc21e54.md)
 
